@@ -7,5 +7,10 @@
   "default_branch": null,
   "creatures": { "claude": "dragon", "pi": "bear", "codex": "tiger" },
   "other_creature": "fox",
-  "max_ambient": 6
+  "day_hours": [7, 19],
+  "max_ambient": 14,
+  "rivers": true,
+  "travellers": true,
+  "birds": true,
+  "revelry": true
 }

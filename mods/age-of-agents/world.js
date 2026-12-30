@@ -1,13 +1,10 @@
-// Where settlements stand. The map is a column of terrain tiles; each tile has
-// fixed clearings painted into it. A space keeps its clearing for as long as it
-// exists, so adding one never moves the others. Pure: tested under Node.
+// The shape of the land and where settlements stand. Pure: tested under Node.
+import { CLEARINGS } from "./roads.js";
 
-// World units: one terrain tile is TILE.w x TILE.h.
-export const TILE = { w: 900, h: 1200 };
-// Clearings as fractions of a tile; matched to the painted terrain.
-export const CLEARINGS = [
-  { x: 0.74, y: 0.145 }, { x: 0.32, y: 0.215 }, { x: 0.7, y: 0.435 }, { x: 0.63, y: 0.745 }, { x: 0.17, y: 0.44 },
-];
+export const TILE = { w: 900, h: 1200 }; // world units
+export const STEP = { x: TILE.w - 130, y: TILE.h - 170 }; // tiles overlap and fade into each other
+export const MAX = 10; // settlements on the map
+const PER = 5; // clearings on each settled stretch of land
 
 export function hash(text) {
   let h = 2166136261;
@@ -15,11 +12,25 @@ export function hash(text) {
   return h >>> 0;
 }
 
-// slots: { [space id]: slot number }. Returns a new map for exactly `ids`.
+// Which spaces get a place. Those already on the map stay; `must` (active or
+// asking for you) always get in, taking the place of the last one that needn't.
+export function invite(ids, slots, must) {
+  if (ids.length <= MAX) return [...ids];
+  const on = ids.filter((id) => id in (slots ?? {}));
+  const shown = [...on, ...ids.filter((id) => !on.includes(id))].slice(0, MAX);
+  for (const id of ids.filter((x) => must.includes(x) && !shown.includes(x))) {
+    for (let i = shown.length - 1; i >= 0; i--) if (!must.includes(shown[i])) { shown[i] = id; break; }
+  }
+  return ids.filter((id) => shown.includes(id));
+}
+
+// slots: { [space id]: slot }. A space keeps its clearing while it is here.
 export function assign(slots, ids) {
-  const next = {};
-  const used = new Set();
-  for (const id of ids) if (Number.isInteger(slots?.[id]) && !used.has(slots[id])) { next[id] = slots[id]; used.add(slots[id]); }
+  const next = {}, used = new Set();
+  for (const id of ids) {
+    const s = slots?.[id];
+    if (Number.isInteger(s) && s < MAX && !used.has(s)) { next[id] = s; used.add(s); }
+  }
   let free = 0;
   for (const id of ids) {
     if (id in next) continue;
@@ -30,38 +41,30 @@ export function assign(slots, ids) {
   return next;
 }
 
-// Rows overlap: the next row's top fades in over the one above.
-export const STEP = TILE.h - 170;
-
-// The land takes the shape of the panel. Enough tiles for every settlement,
-// then more wilderness until it is at least as wide and as tall as the view.
+// The land takes the shape of the panel: room for every settlement, then
+// wilderness until its proportions suit the view.
 export function shape(slots, aspect) {
-  const top = Math.max(-1, ...Object.values(slots));
-  const need = Math.max(1, Math.floor(top / CLEARINGS.length) + 1);
+  const need = Math.max(1, Math.floor(Math.max(-1, ...Object.values(slots)) / PER) + 1);
   let best = null;
-  for (let cols = 1; cols <= 12; cols++) {
-    const rows = Math.max(1, Math.ceil(need / cols));
-    for (let r = rows; r <= rows + 3; r++) {
-      const w = cols * TILE.w, h = (r - 1) * STEP + TILE.h;
-      const off = Math.abs(Math.log(w / h / aspect)); // how far from the panel's shape
-      const score = off * 3 + cols * r * 0.35;
-      if (!best || score < best.score) best = { cols, rows: r, w, h, score };
-    }
+  for (let cols = 1; cols <= 5; cols++) for (let rows = Math.ceil(need / cols); rows <= 5; rows++) {
+    const w = (cols - 1) * STEP.x + TILE.w, h = (rows - 1) * STEP.y + TILE.h;
+    const score = Math.abs(Math.log(w / h / aspect)) * 3 + cols * rows * 0.35;
+    if (!best || score < best.score) best = { cols, rows, w, h, score };
   }
+  best.tiles = Array.from({ length: best.cols * best.rows }, (_, i) => tileAt(i, best.cols));
   return best;
 }
 
-// Tiles fill a row from its middle outwards, so few settlements stay central.
+// Rows fill from the middle outwards. The first two tiles are the settled land.
 export function tileAt(index, cols) {
   const row = Math.floor(index / cols), n = index % cols;
   const mid = Math.floor((cols - 1) / 2);
-  const right = cols - 1 - mid;
-  const col = n === 0 ? mid : n <= 2 * Math.min(mid, right) ? mid + (n % 2 ? 1 : -1) * Math.ceil(n / 2) : n;
-  return { col, row, flip: col % 2 === 1 }; // every other column is mirrored, so sides join
+  const reach = Math.min(mid, cols - 1 - mid);
+  const col = n === 0 ? mid : n <= 2 * reach ? mid + (n % 2 ? 1 : -1) * Math.ceil(n / 2) : n;
+  return { index, col, row, x: col * STEP.x, y: row * STEP.y, terrain: Math.min(index, 2) + 1, flip: index > 2 && index % 2 === 1 };
 }
 
 export function place(slot, cols = 1) {
-  const t = tileAt(Math.floor(slot / CLEARINGS.length), cols);
-  const c = CLEARINGS[slot % CLEARINGS.length];
-  return { x: (t.col + (t.flip ? 1 - c.x : c.x)) * TILE.w, y: t.row * STEP + c.y * TILE.h };
+  const t = tileAt(Math.floor(slot / PER), cols), c = CLEARINGS[t.terrain][slot % PER];
+  return { x: t.x + c[0], y: t.y + c[1] };
 }
