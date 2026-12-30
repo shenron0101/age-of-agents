@@ -15,8 +15,42 @@ def save(im, name, colors=None):
     im.save(p, optimize=True)
 
 def terrain(name):
-    im = Image.open(SRC / f"{name}.png").convert("RGB")
-    im.save(OUT / f"{name}.jpg", quality=90)
+    im = Image.open(SRC / f"{name}.png").convert("RGB").resize((1800, 2400), Image.LANCZOS)
+    # "-over" fades in at the top, to lie over the row above it.
+    y = np.linspace(0, 1200, 2400)[:, None]
+    x = np.linspace(0, 1, 1800)[None, :]
+    wave = 22 * np.sin(x * 9.4) + 13 * np.sin(x * 23 + 1) + 7 * np.sin(x * 51 + 2)
+    wave = (wave + wave[:, ::-1]) / 2  # same on both sides, so mirrored columns agree
+    alpha = np.clip((y - 35 - wave) / 110, 0, 1)
+    over = im.convert("RGBA")
+    over.putalpha(Image.fromarray((alpha * alpha * (3 - 2 * alpha) * 255).astype("uint8")))
+    for suffix, pic in (("", im), ("-over", over)):
+        pic.save(OUT / f"{name}{suffix}.webp", quality=88, method=4)
+        pic.transpose(Image.FLIP_LEFT_RIGHT).save(OUT / f"{name}{suffix}-flip.webp", quality=88, method=4)
+
+def dusk(im, k=0.5):
+    """Darkens and greys, so cloud sits in the same light as the land."""
+    rgb = np.asarray(im.convert("RGB")).astype(float)
+    grey = rgb.mean(2, keepdims=True)
+    out = (grey + (rgb - grey) * 0.55) * k * np.array([0.97, 1.0, 1.05])
+    pic = Image.fromarray(np.clip(out, 0, 255).astype("uint8"))
+    if im.mode == "RGBA":
+        # colour under faint edges is unreliable (a teal fringe): thin them out
+        a = np.asarray(im.getchannel("A")).astype(float) / 255
+        pic.putalpha(Image.fromarray((np.clip((a - 0.12) / 0.88, 0, 1) ** 1.3 * 255).astype("uint8")))
+    return pic
+
+def clouds(name):
+    """A sheet of 2 by 2 cloud banks -> cloud-0..3."""
+    im = Image.open(SRC / f"{name}.png").convert("RGBA")
+    c = im.width // 2
+    for k in range(4):
+        cell = im.crop((k % 2 * c, k // 2 * c, (k % 2 + 1) * c, (k // 2 + 1) * c))
+        cell = cell.crop(cell.getchannel("A").point(lambda v: 255 if v > 8 else 0).getbbox())
+        dusk(cell.resize((900, 558), Image.LANCZOS)).save(OUT / f"cloud-{k}.webp", quality=88, method=4)
+
+def sea(name):
+    dusk(Image.open(SRC / f"{name}.png").convert("RGB").resize((1600, 1600), Image.LANCZOS), 0.6).save(OUT / f"{name}.webp", quality=85)
 
 def settlement(name):
     im = Image.open(SRC / f"{name}.png").convert("RGBA")
@@ -77,4 +111,4 @@ def sheet(name, rows, n=4, px=320):
 
 if __name__ == "__main__":
     kind, name, *rest = sys.argv[1:]
-    {"terrain": terrain, "settlement": settlement}.get(kind, lambda n: sheet(n, rest))(name)
+    {"terrain": terrain, "settlement": settlement, "clouds": clouds, "sea": sea}.get(kind, lambda n: sheet(n, rest))(name)

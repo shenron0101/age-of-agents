@@ -30,13 +30,38 @@ export function assign(slots, ids) {
   return next;
 }
 
-export function place(slot) {
-  const tile = Math.floor(slot / CLEARINGS.length);
-  const c = CLEARINGS[slot % CLEARINGS.length];
-  return { x: c.x * TILE.w, y: (tile + c.y) * TILE.h, tile };
+// Rows overlap: the next row's top fades in over the one above.
+export const STEP = TILE.h - 170;
+
+// The land takes the shape of the panel. Enough tiles for every settlement,
+// then more wilderness until it is at least as wide and as tall as the view.
+export function shape(slots, aspect) {
+  const top = Math.max(-1, ...Object.values(slots));
+  const need = Math.max(1, Math.floor(top / CLEARINGS.length) + 1);
+  let best = null;
+  for (let cols = 1; cols <= 12; cols++) {
+    const rows = Math.max(1, Math.ceil(need / cols));
+    for (let r = rows; r <= rows + 3; r++) {
+      const w = cols * TILE.w, h = (r - 1) * STEP + TILE.h;
+      const off = Math.abs(Math.log(w / h / aspect)); // how far from the panel's shape
+      const score = off * 3 + cols * r * 0.35;
+      if (!best || score < best.score) best = { cols, rows: r, w, h, score };
+    }
+  }
+  return best;
 }
 
-export function tileCount(slots) {
-  const top = Math.max(-1, ...Object.values(slots));
-  return Math.max(1, Math.floor(top / CLEARINGS.length) + 1);
+// Tiles fill a row from its middle outwards, so few settlements stay central.
+export function tileAt(index, cols) {
+  const row = Math.floor(index / cols), n = index % cols;
+  const mid = Math.floor((cols - 1) / 2);
+  const right = cols - 1 - mid;
+  const col = n === 0 ? mid : n <= 2 * Math.min(mid, right) ? mid + (n % 2 ? 1 : -1) * Math.ceil(n / 2) : n;
+  return { col, row, flip: col % 2 === 1 }; // every other column is mirrored, so sides join
+}
+
+export function place(slot, cols = 1) {
+  const t = tileAt(Math.floor(slot / CLEARINGS.length), cols);
+  const c = CLEARINGS[slot % CLEARINGS.length];
+  return { x: (t.col + (t.flip ? 1 - c.x : c.x)) * TILE.w, y: t.row * STEP + c.y * TILE.h };
 }

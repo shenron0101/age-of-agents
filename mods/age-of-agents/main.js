@@ -2,7 +2,7 @@
 import { View, div, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { spaces, agents, panes, exec, hc, run, theme, settings, shared, setShared, layoutOptions, props, window, readTextFile, appHome, openOverlay, closeOverlay, checking, nextCommand } from "herdr";
-import { TILE, assign, place, tileCount, hash } from "./world.js";
+import { TILE, STEP, assign, place, shape, tileAt, hash } from "./world.js";
 import { STAGES, stageFor, measure, readGit } from "./growth.js";
 import { SETTLEMENTS, TERRAIN, CREATURES, PEOPLE, PERSON_SIZE, PERIOD, FRAMES } from "./art.js";
 import { flipbook, still } from "./sprite.js";
@@ -39,6 +39,7 @@ export default class AgeOfAgents extends View {
         const c = await nextCommand();
         if (c === "expand") this.expand();
         if (c === "home") { this.goHome(); this.glide(cx); }
+        if (c === "far") { this.goFar(); this.glide(cx); }
         if (c === "visit") { const s = spaces().find((x) => x.active); if (s) this.visit(s, cx); }
       }
     });
@@ -92,22 +93,29 @@ export default class AgeOfAgents extends View {
 
   // ---- camera ----
 
-  fit() { return Math.max(this.size.width / TILE.w, this.size.height / (this.worldHeight || TILE.h)); } // always covers the panel
+  at(id) { return place(this.slots[id], this.land.cols); }
+  cover() { return Math.max(this.size.width / this.land.w, this.size.height / this.land.h); } // land fills the panel
+  farthest() { return Math.min(this.size.width / this.land.w, this.size.height / this.land.h) * 0.8; } // all of it, ringed by cloud
   street() { return this.cam && this.cam.s > this.closeUp() * 0.62; }
   closeUp() { return Math.min(this.size.width, this.size.height) / 270; }
 
+  // The active settlement with its neighbours, land from edge to edge.
   goHome() {
     const s = spaces().find((x) => x.active) ?? spaces()[0];
-    const at = s && this.slots?.[s.id] !== undefined ? place(this.slots[s.id]) : { x: TILE.w / 2, y: TILE.h / 2 };
-    this.cam = { ...at, s: this.fit() };
+    const at = s && this.slots[s.id] !== undefined ? this.at(s.id) : { x: this.land.w / 2, y: this.land.h / 2 };
+    this.cam = { ...at, s: this.cover() * 1.35 };
+    this.bound(0);
   }
 
-  bound() {
-    const c = this.cam, h = this.worldHeight;
-    c.s = clamp(c.s, this.fit(), Math.max(this.fit(), this.closeUp() * 2.4));
-    const hw = this.size.width / 2 / c.s, hh = this.size.height / 2 / c.s;
-    c.x = clamp(c.x, hw, Math.max(hw, TILE.w - hw));
-    c.y = h <= hh * 2 ? h / 2 : clamp(c.y, hh, h - hh);
+  goFar() { this.cam = { x: this.land.w / 2, y: this.land.h / 2, s: this.farthest() }; }
+
+  // Keeps the view over the land, plus a margin of cloud when wandering.
+  bound(margin = 110) {
+    const c = this.cam, { w, h } = this.land;
+    c.s = clamp(c.s, this.farthest(), Math.max(this.cover(), this.closeUp() * 2.4));
+    const hold = (v, half, size) => (size + margin * 2 <= half * 2 ? size / 2 : clamp(v, half - margin, size + margin - half));
+    c.x = hold(c.x, this.size.width / 2 / c.s, w);
+    c.y = hold(c.y, this.size.height / 2 / c.s, h);
   }
 
   zoomAt(factor, px, py) {
@@ -139,7 +147,7 @@ export default class AgeOfAgents extends View {
   }
 
   visit(s, cx) {
-    this.cam = { ...place(this.slots[s.id]), s: this.closeUp() * (265 / SETTLEMENTS[this.stages[s.id].name].d) };
+    this.cam = { ...this.at(s.id), s: this.closeUp() * (265 / SETTLEMENTS[this.stages[s.id].name].d) };
     this.glide(cx);
   }
 
@@ -180,8 +188,23 @@ export default class AgeOfAgents extends View {
 
   // ---- drawing ----
 
+  // Two staggered rings of cloud banks along the edge of the land.
+  clouds(land) {
+    const key = `${land.cols}x${land.rows}`;
+    if (this.ring?.key === key) return this.ring.list;
+    const list = [];
+    const along = (length, make) => { const n = Math.ceil(length / 105); for (let i = 0; i <= n; i++) make((i / n) * length, i); };
+    const add = (x, y) => {
+      const h = hash(`${list.length}-${key}`), w = 460 + (h % 160);
+      list.push({ id: list.length, x: x + ((h >> 4) % 60) - 30, y: y + ((h >> 9) % 60) - 30, w, h: w * 0.62, art: h % 4 });
+    };
+    along(land.w, (x) => { add(x, -85); add(x, land.h + 85); });
+    along(land.h, (y) => { add(-120, y); add(land.w + 120, y); });
+    return (this.ring = { key, list }).list;
+  }
+
   settlement(s, active) {
-    const art = SETTLEMENTS[this.stages[s.id].name], at = place(this.slots[s.id]), z = this.cam.s;
+    const art = SETTLEMENTS[this.stages[s.id].name], at = this.at(s.id), z = this.cam.s;
     const d = art.d * z, hovered = this.hover === s.id;
     const move = { duration: this.gliding ? GLIDE : 0, easing: "ease-in-out" };
     const box = (el, path) => el.child(image(ART + path).id(`img-${s.id}-${path}`).size_full());
@@ -199,7 +222,7 @@ export default class AgeOfAgents extends View {
   }
 
   label(s, active) {
-    const st = this.stages[s.id], art = SETTLEMENTS[st.name], at = place(this.slots[s.id]), z = this.cam.s;
+    const st = this.stages[s.id], art = SETTLEMENTS[st.name], at = this.at(s.id), z = this.cam.s;
     const wide = 190, detail = this.hover === s.id || this.street();
     const about = st.info ? `${st.info.branch} · ${st.count} commit${st.count === 1 ? "" : "s"}${st.info.dirty ? ` · ${st.info.dirty} changed` : ""}` : "no git repository";
     return v_flex().id(`label-${s.id}`).absolute().left(at.x * z - wide / 2).top((at.y + art.d * 0.36) * z).w(wide).items_center()
@@ -211,7 +234,7 @@ export default class AgeOfAgents extends View {
   }
 
   person(p, now) {
-    const w = p.want, at = place(this.slots[w.home]), z = this.cam.s;
+    const w = p.want, at = this.at(w.home), z = this.cam.s;
     const px = w.role === "agent" ? CREATURES[w.kind].size * 265 * z : PERSON_SIZE * 265 * z;
     const here = this.snap ? this.town.position(p, now) : p.to;
     const X = (at.x + (here.x - 0.5) * w.d) * z, Y = (at.y + (here.y - 0.5) * w.d) * z;
@@ -258,26 +281,34 @@ export default class AgeOfAgents extends View {
     if (!checking() && list.length && JSON.stringify(slots) !== JSON.stringify(shared("aoa.slots"))) cx.timer.after(0, () => setShared("aoa.slots", slots));
     this.slots = slots;
     this.stages = Object.fromEntries(list.map((s) => [s.id, this.stage(s)]));
-    const tiles = tileCount(slots);
-    this.worldHeight = tiles * TILE.h;
+    const land = (this.land = shape(slots, this.size.width / this.size.height));
     if (!this.cam) this.goHome();
     this.bound();
     this.gather(list, now);
     const z = this.cam.s, { width: W, height: H } = this.size;
     const move = { duration: this.gliding ? GLIDE : 0, easing: "ease-in-out" };
-    const inView = (s) => { const p = place(slots[s.id]); return Math.abs(p.x - this.cam.x) * z < W / 2 + 180 * z && Math.abs(p.y - this.cam.y) * z < H / 2 + 180 * z; };
-    const byDepth = [...list].sort((a, b) => place(slots[a.id]).y - place(slots[b.id]).y);
+    const inView = (s) => { const p = this.at(s.id); return Math.abs(p.x - this.cam.x) * z < W / 2 + 180 * z && Math.abs(p.y - this.cam.y) * z < H / 2 + 180 * z; };
+    const byDepth = [...list].sort((a, b) => this.at(a.id).y - this.at(b.id).y);
     const near = new Set(list.filter(inView).map((s) => s.id));
     const folk = this.gliding ? [] : [...this.town.people.values()].filter((p) => near.has(p.home)).sort((a, b) => a.to.y - b.to.y);
 
-    const world = div().id("world").absolute().left(W / 2 - this.cam.x * z).top(H / 2 - this.cam.y * z).w(TILE.w * z).h(this.worldHeight * z)
+    const world = div().id("world").absolute().left(W / 2 - this.cam.x * z).top(H / 2 - this.cam.y * z).w(land.w * z).h(land.h * z)
       .transition("left", move).transition("top", move);
-    for (let i = 0; i < tiles; i++) world.child(div().id(`tile-${i}`).absolute().left(0).top(i * TILE.h * z).w(TILE.w * z).h(TILE.h * z + 1)
-      .transition("top", move).transition("width", move).transition("height", move)
-      .child(image(`${ART}${TERRAIN[i % TERRAIN.length]}.jpg`).id(`tile-img-${i}`).size_full()));
+    const put = (id, x, y, w, h, path) => div().id(id).absolute().left(x * z).top(y * z).w(w * z + 1).h(h * z + 1)
+      .transition("left", move).transition("top", move).transition("width", move).transition("height", move)
+      .child(image(ART + path).id(`${id}-img`).size_full());
+    const cells = Array.from({ length: land.cols * land.rows }, (_, i) => tileAt(i, land.cols)).sort((a, b) => a.row - b.row);
+    for (const t of cells) world.child(put(`tile-${t.col}-${t.row}`, t.col * TILE.w, t.row * STEP, TILE.w, TILE.h,
+      `${TERRAIN[(t.row) % TERRAIN.length]}${t.row ? "-over" : ""}${t.flip ? "-flip" : ""}.webp`));
     for (const s of byDepth) world.child(this.settlement(s, s.active));
     for (const p of folk) world.child(this.person(p, now));
+    for (const c of this.clouds(land)) {
+      if (Math.abs(c.x - this.cam.x) * z > W / 2 + c.w * z || Math.abs(c.y - this.cam.y) * z > H / 2 + c.w * z) continue;
+      const bank = put(`cloud-${c.id}`, c.x - c.w / 2, c.y - c.h / 2, c.w, c.h, `cloud-${c.art}.webp`);
+      world.child(bank);
+    }
     if (!this.gliding) for (const s of byDepth) world.child(this.label(s, s.active));
+    const sea = Math.max(W, H);
 
     return div().id("age-of-agents").relative().size_full().overflow_hidden().bg("#12150f")
       .on_size_change((size, cx) => { this.size = { width: size.width / k, height: size.height / k }; this.cam = null; this.rescaled(cx); })
@@ -298,11 +329,13 @@ export default class AgeOfAgents extends View {
         this.zoomAt(Math.exp(clamp(e.delta.y, -120, 120) * 0.004), p.x / k, p.y / k); this.rescaled(cx);
       })
       .on_pinch((e, cx) => { const p = e.local_position ?? { x: W * k / 2, y: H * k / 2 }; this.zoomAt(1 + e.delta, p.x / k, p.y / k); this.rescaled(cx); })
+      .child(div().absolute().left((W - sea) / 2).top((H - sea) / 2).size(sea).child(image(`${ART}cloud-sea.webp`).id("sea").size_full()))
       .child(world)
       .child(v_flex().absolute().right(10).bottom(10).gap(5)
         .child(this.button("map-in", "+", "Closer", (cx) => { this.cam.s *= 1.6; this.glide(cx); }))
         .child(this.button("map-out", "−", "Further", (cx) => { this.cam.s /= 1.6; this.glide(cx); }))
-        .child(this.button("map-home", "⌂", "Whole map", (cx) => { this.goHome(); this.glide(cx); }))
+        .child(this.button("map-home", "⌂", "Home", (cx) => { this.goHome(); this.glide(cx); }))
+        .child(this.button("map-far", "◎", "The whole realm", (cx) => { this.goFar(); this.glide(cx); }))
         .child(this.button("map-full", this.full ? "×" : "⤢", this.full ? "Close" : "Fill the window", () => this.expand())));
   }
 }
