@@ -1,0 +1,11 @@
+{
+  "thresholds": {
+    "branch": [0, 1, 4, 7, 10],
+    "total": [0, 10, 50, 100, 200],
+    "month": [0, 5, 20, 50, 100]
+  },
+  "default_branch": null,
+  "creatures": { "claude": "dragon", "pi": "bear", "codex": "tiger" },
+  "other_creature": "fox",
+  "max_ambient": 6
+}
