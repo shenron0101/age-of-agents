@@ -16,6 +16,7 @@ import { Show, news, RING, BURST, PUFF, FLASH } from "./show.js";
 import { resolve, live } from "./settings.js";
 import { Panel, PANEL } from "./panel.js";
 import { fresh, choose, stored, readMarket } from "./jokes.js";
+import { companion } from "./companion.js";
 
 const ART = "mods/age-of-agents/art/";
 const GLIDE = 450;
@@ -52,6 +53,7 @@ export default class AgeOfAgents extends View {
     this.set = resolve(this.config, layoutOptions(), shared("aoa.settings"));
     this.lines = {};
     this.full = !!props()?.full;
+    this.pal = companion?.start(this, { div, image, h_flex, v_flex, flipbook, still, shared, setShared, settings, spaces, checking }, cx) ?? null;
     if (checking()) return;
     cx.spawn(async (cx) => {
       try { this.config = JSON.parse(await readTextFile(`${appHome()}/mods/age-of-agents/config.json`) ?? "{}"); }
@@ -77,7 +79,10 @@ export default class AgeOfAgents extends View {
     });
   }
 
+  async close() { this.pal?.close(); }
+
   obey(c, cx) {
+    if (this.pal?.obey(c, cx)) return;
     const s = spaces().find((x) => x.active);
     if (c === "expand") this.expand();
     if (c === "home") { this.goHome(); this.glide(cx); }
@@ -157,7 +162,7 @@ export default class AgeOfAgents extends View {
     if (this.tour && this.touched - this.tour.born > 1500) this.endTour(cx);
   }
   startTour(cx) {
-    if (this.tour || !this.land || !spaces().some((s) => this.slots[s.id] !== undefined)) return;
+    if (this.tour || this.pal?.open || !this.land || !spaces().some((s) => this.slots[s.id] !== undefined)) return;
     this.tour = { born: Date.now(), back: { ...this.cam }, shot: -1, beat: SHOT };
     this.tourStep(cx);
   }
@@ -186,8 +191,9 @@ export default class AgeOfAgents extends View {
   // Moves the townsfolk on, and wakes again just when the next leg ends.
   stir(cx) {
     if (this.town.tick(Date.now())) cx.notify();
+    if (this.pal?.tick(Date.now(), cx)) cx.notify();
     if (this.show.tick(Date.now())) cx.notify();
-    const wait = Math.min(this.town.next, this.show.next) - Date.now();
+    const wait = Math.min(this.town.next, this.show.next, this.pal?.next ?? Infinity) - Date.now();
     if (wait >= 480 || this.stirring) return;
     this.stirring = true;
     cx.timer.after(Math.max(30, wait), (cx) => { this.stirring = false; if (this.awake()) this.stir(cx); });
@@ -215,7 +221,7 @@ export default class AgeOfAgents extends View {
         const cwd = this.folder(s);
         if (!cwd) { this.git[s.id] = null; continue; }
         const was = this.git[s.id], stage = this.stage(s).name;
-        try { this.git[s.id] = await readGit(exec, cwd, s.machine, want.base || null, want); if (this.askedGit === asked) this.tidings(s, was, stage, cx); }
+        try { this.git[s.id] = await readGit(exec, cwd, s.machine, want.base || null, want); if (this.askedGit === asked) this.tidings(s, was, stage, cx); this.pal?.counted(s, this.git[s.id], cx); }
         catch { /* the machine is away: keep what was known */ }
       }
     } finally { this.busy = false; }
@@ -569,6 +575,7 @@ export default class AgeOfAgents extends View {
       if (!seen(x, y, INN)) continue;
       if (night) world.child(this.prop(`inn-glow-${id}`, x - INN * 0.85, y - INN * 0.75, INN * 1.7, INN * 1.7, `${ART}glow.webp`).opacity(0.75));
       world.child(this.jest(this.prop(`inn-${id}`, x - INN / 2, y - INN / 2, INN, INN, this.lit("tavern-1")), x, y - INN * 0.25));
+      this.pal?.beside?.(world, id, x, y);
       if (night && on.revelry && this.tall() * z > 10 && this.thrift < 2 && this.spare()) for (const r of this.wild.revellers(t, name)) {
         const size = this.tall(), px = size * z;
         world.child(div().id(`rev-${r.id}-${this.epoch}`).absolute().left((r.x - size / 2) * z).top((r.y - size * 0.82) * z).size(px)
@@ -923,6 +930,7 @@ export default class AgeOfAgents extends View {
     this.stages = Object.fromEntries(list.map((s) => [s.id, this.stage(s)]));
     const land = (this.land = shape(slots, this.size.width / this.size.height));
     if (!this.cam) this.goHome();
+    this.pal?.look();
     this.bound();
     this.gather(list, now);
     const z = this.cam.s, { width: W, height: H } = this.size;
@@ -958,6 +966,7 @@ export default class AgeOfAgents extends View {
       const bank = this.prop(`cloud-${c.id}`, c.x - c.w / 2, c.y - c.h / 2, c.w, c.h, this.lit(`cloud-${c.art}`));
       world.child(bank);
     }
+    this.pal?.draw(world, now); // over the fog as well: whoever is looked for can be found
     for (const a of acts) if (a.kind !== "ship") this.performer(world, a, now); // over the fog: a town at the edge of the realm is circled in full view
     if (!this.gliding) for (const s of byDepth) if (this.set.labels === "always" || this.hover === s.id) world.child(this.label(s, s.active));
     if (!this.gliding) for (const s of byDepth) if (near.has(s.id)) { const b = this.badge(s); if (b) world.child(b); }
@@ -994,12 +1003,13 @@ export default class AgeOfAgents extends View {
       .when(this.rise?.open, (el) => el.child(h_flex().absolute().left(0).top(22).w(W).justify_center().child(v_flex().id("herald").items_center().px(18).py(9).rounded(6).bg("#efe4c8").border(2).border_color("#7a5a26")
         .child(div().text_size(15).font_bold().text_color("#2a2013").child(this.rise.name)).child(div().text_size(11.5).text_color("#5a4526").child(`is now a ${this.rise.stage === "town" ? "walled town" : this.rise.stage === "city" ? "castle city" : this.rise.stage}`)))))
       .when(this.joke && !this.gliding, (el) => el.child(this.bubble(W, H)))
-      .when(rest > 0, (el) => el.child(v_flex().id("more").absolute().left(10).bottom(10).w(84).items_center().cursor_pointer().tooltip("Show every space in the list")
+      .children([this.pal?.card(W, H)].filter(Boolean))
+      .when(rest > 0 && !this.pal?.open, (el) => el.child(v_flex().id("more").absolute().left(10).bottom(10).w(84).items_center().cursor_pointer().tooltip("Show every space in the list")
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .on_click((_e, cx) => { cx.stop_propagation(); if (this.full) this.expand(); run("layout.select", { stack: "sidebar-body", child: "agents" }); })
         .child(div().size(64).child(image(this.lit("signpost")).id(`post-${this.time}`).size_full()))
         .child(div().px(7).py(2).rounded(3).bg(INK).border(1).border_color(EDGE).text_size(11).text_color(PARCHMENT).child(`+${rest} more`))))
-      .when(!this.tour, (el) => el.child(v_flex().absolute().right(10).bottom(10).gap(5)
+      .when(!this.tour && !this.pal?.open, (el) => el.child(v_flex().absolute().right(10).bottom(10).gap(5)
         .child(this.button("map-settings", "⚙", "Settings", () => this.openSettings()))
         .child(this.button("map-light", this.time === "night" ? "☀" : "☾", this.time === "night" ? "Make it day" : "Make it night", (cx) => this.flipTime(cx)))
         .child(this.button("map-in", "+", "Closer", (cx) => { this.cam.s *= 1.6; this.glide(cx); }))

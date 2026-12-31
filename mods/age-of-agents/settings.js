@@ -1,6 +1,7 @@
 // Everything the ⚙ panel can change. Pure: also run under Node by tools/test.mjs.
 // Defaults come from config.json; what is chosen in the panel is saved apart
 // from it (shared key "aoa.settings"), so the file never changes.
+import { companion } from "./companion.js";
 
 const sw = (key, label, hint) => ({ kind: "switch", key, label, hint });
 const slide = (key, label, min, max, step, unit = "", hint) => ({ kind: "slider", key, label, min, max, step, unit, hint });
@@ -61,6 +62,7 @@ export const GROUPS = [
     pick("motion", "Motion", [["full", "Full"], ["calm", "Calm"], ["still", "Still"]], "Calm and Still use less of the computer."),
     pick("labels", "Place names", [["always", "Always"], ["hover", "On hover"]]),
   ] },
+  ...(companion?.options?.groups ?? []),
 ];
 export const ITEMS = Object.fromEntries(GROUPS.flatMap((g) => g.items.map((i) => [i.key, i])));
 
@@ -98,6 +100,7 @@ export function defaults(config = {}, look = {}) {
     jokes: true, market: "live", jokeSecs: 8,
     time: look.time ?? "auto", dayFrom: from, dayTo: to,
     art: "v2", bloom: true, motion: "full", labels: "always",
+    ...companion?.options?.defaults,
   };
 }
 
