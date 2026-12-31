@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Builds everything the mod loads (mods/age-of-agents/art/) from art-src/.
-   art.py            everything, on all cores
-   art.py tiger ...  only jobs whose name contains one of the words"""
+   art.py            the detailed set (art/v2)
+   art.py city-2 ... only its jobs whose name contains one of the words
+   art.py --original also the first set (art/day, art/night), which is meant to stay as it is"""
 import json, os, subprocess, sys, zlib
 from concurrent.futures import ProcessPoolExecutor
 for k in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS"): os.environ.setdefault(k, "1")  # one core per job; the jobs run side by side
@@ -30,10 +31,139 @@ def sprite(im, name, q=90, graded=True):
     if time == "night" and what.startswith(("dragon", "tiger", "fox")):  # agents must be findable in the dark
         a = np.asarray(im).astype(np.float32); a[..., :3] = np.clip(a[..., :3] * 1.5 + 5, 0, 255); im = Image.fromarray(a.astype("uint8"))
     if graded: im = grade(im, time)
+    who = what.rsplit("-", 1)[0]
+    beast = who.startswith(("dragon", "bear", "tiger", "fox"))
+    if beast or who in FOLK:
+        plain, im = im, modelled(im, time, who, beast)
+        if time == "night":  # lit by a fire on the left or right; the mod fades it in near flames
+            for side in ("l", "r"): write(firelit(plain, side).resize((160, 160), Image.LANCZOS), f"v2/night/fire-{side}/{what}", 88)
     write(im, f"v2/{time}/{what}", q)
-    if im.width <= 420 and time == "day" and not what.startswith(("flame", "flag", "lantern", "scaffold", "signpost")): edge(im, what, 9 if im.width < 300 else 11, 160)
+    if im.width <= 420 and time == "day" and who not in FOLK and not what.startswith(("flame", "flag", "lantern", "scaffold", "signpost")): edge(im, what, 9 if im.width < 300 else 11, 160)
     if im.width <= 420:
         for step, px in (("s", 112), ("t", 56)): write(im.resize((px, px), Image.LANCZOS), f"v2/{time}/{step}/{what}", 92)
+
+# ---- people and creatures standing in the light ----
+
+FOLK = {"water", "traveller", "smith", "guard", "watchman", "farm", "hammer", "chop", "trade", "drunk", "sing", "dance", "bard", "couple", "jig", "maid", "sit", "cook", "haggle", "monk", "lady",
+        "pilgrim", "teller", "youth", "beam", "friends", "dog", "boy-go", "girl-go", *(f"{k}-{a}" for k in ("water", "traveller", "smith", "guard", "lady", "monk") for a in ("go", "talk"))}
+
+def rounded(im):
+    """Which way each point of a flat figure faces, taken from its silhouette and paint."""
+    a = np.asarray(im.convert("RGBA")).astype(np.float32) / 255
+    g, al, k = ndimage.gaussian_filter, a[..., 3], im.width / 256
+    luma = (a[..., :3] @ np.array([0.3, 0.59, 0.11], np.float32)) * al
+    form = g(al, 7 * k) * 1.0 + g(al, 3 * k) * 0.5 + (g(luma, 1.2 * k) - g(luma, 6 * k)) * 0.9
+    dy, dx = np.gradient(form)
+    n = np.dstack([-dx, -dy]) * 16 * k
+    return a, n / np.maximum(1, np.linalg.norm(n, axis=2, keepdims=True)), al
+
+def modelled(im, time, who, beast):
+    """Sun (upper left) or moon (upper right) along the edges, dark towards the
+    ground, and for people the shadow they cast."""
+    a, n, al = rounded(im)
+    sun = np.array((-0.75, -0.66) if time == "day" else (0.7, -0.71), np.float32)
+    turned = n @ sun
+    tone = np.array((1.0, 0.84, 0.58) if time == "day" else (0.42, 0.60, 1.0), np.float32)
+    rgb = a[..., :3] * (1 + 0.30 * np.clip(turned, -1, 1))[..., None]
+    rgb = rgb + tone * ((np.clip(turned, 0, 1) ** 2.2) * (0.20 if time == "day" else 0.17))[..., None] * (0.35 + a[..., :3])
+    size = im.width; ys = np.where((al > 0.5).any(1))[0]
+    y = np.linspace(0, 1, size)[:, None]; top, low = ys[0] / size, ys[-1] / size
+    rgb *= (1 - (0.18 if beast else 0.34) * smooth((y - top) / max(low - top, 0.01), 0.55, 1.0))[..., None]
+    if time == "night" and not beast: rgb = rgb * 1.28 + 0.012  # still readable in the dark
+    lit = np.clip(np.dstack([rgb, al]), 0, 1)
+    if beast: return Image.fromarray((lit * 255).astype("uint8"))
+    ground = 0.94 * size
+    feet = np.where((al[int(low * size - size * 0.10):int(low * size) + 1] > 0.5).any(0))[0]
+    cx, rx = (feet[0] + feet[-1]) / 2, max(size * 0.07, (feet[-1] - feet[0]) / 2 + size * 0.025)
+    yy, xx = np.mgrid[0:size, 0:size].astype(np.float32)
+    under = 0.50 * np.exp(-(((xx - cx) / rx) ** 2 + ((yy - ground + size * 0.018) / min(rx * 0.27, size * 0.034)) ** 2) ** 1.4)
+    # The figure laid down on the ground, away from the light.
+    lean, flat = (1.05 if time == "day" else -0.9), 0.30
+    up = (ground - yy) / flat
+    laid = ndimage.map_coordinates(al, [ground - up, xx - up * flat * lean], order=1, cval=0) * (yy <= ground)
+    laid = ndimage.gaussian_filter(laid, size / 110) * np.clip(1 - up / (size * 0.95), 0, 1) * (0.40 if time == "day" else 0.30)
+    dark = np.maximum(under, laid)
+    out = al + dark * (1 - al)
+    rgb = (lit[..., :3] * al[..., None] + np.array([0.03, 0.03, 0.05]) * (dark * (1 - al))[..., None]) / np.maximum(out, 1e-3)[..., None]
+    return Image.fromarray((np.clip(np.dstack([rgb, out]), 0, 1) * 255).astype("uint8"))
+
+def firelit(im, side):
+    """The same figure beside a fire: warm from one side and a little from below."""
+    a, n, al = rounded(im)
+    facing = np.clip(n @ np.array((-0.93 if side == "l" else 0.93, 0.36), np.float32), -1, 1)
+    base = a[..., :3].mean(2, keepdims=True) * 0.45 + a[..., :3] * 0.55
+    glow = np.array([1.0, 0.55, 0.21], np.float32)
+    rgb = a[..., :3] * 0.75 + (base * 1.7 + 0.03) * glow * np.clip(0.50 + 0.95 * facing, 0.10, 1.5)[..., None] + glow * (np.clip(facing, 0, 1) ** 2.5 * 0.26)[..., None]
+    return Image.fromarray((np.clip(np.dstack([rgb, al]), 0, 1) * 255).astype("uint8"))
+
+def bare(cell, share=0.72):
+    """Without the pale smear painted as a shadow; ours is added later."""
+    a = np.asarray(cell.convert("RGBA")).astype(float).copy()
+    al, rgb, h = a[..., 3], a[..., :3], a.shape[0]
+    rows = np.where((al > 200).any(1))[0]
+    low = np.arange(h)[:, None] > rows[0] + (rows[-1] - rows[0]) * share
+    pale = low & (al > 0) & (rgb.mean(2) > 78) & (np.ptp(rgb, axis=2) < 48)
+    al[ndimage.binary_dilation(pale, iterations=2) & low & (rgb.mean(2) > 60)] = 0
+    sole = np.arange(h)[:, None] > rows[-1] - (rows[-1] - rows[0]) * (0.25 if share < 0.6 else 0.09)
+    al[ndimage.binary_dilation(sole & (al > 0) & (rgb.mean(2) > (105 if share < 0.6 else 125)), iterations=2) & sole] = 0
+    al[(al < 200) & low] = 0
+    lab, _ = ndimage.label(al > 100)
+    count = np.bincount(lab.ravel()); keep = count >= 0.004 * h * h; keep[0] = True
+    al[~keep[lab]] = 0
+    a[..., 3] = al
+    return Image.fromarray(a.astype("uint8"))
+
+def stand(cell, scale, px=256, whole=False):
+    """On the common ground line, centred on the feet, so a raised arm moves nobody."""
+    al = np.asarray(cell.getchannel("A")) > 200
+    ys = np.where(al.any(1))[0]; high = ys[-1] - ys[0]
+    feet = np.where(al[ys[0] if whole else ys[-1] - int(high * 0.16):].any(0))[0]
+    cx, k = (feet[0] + feet[-1]) / 2, 1 / scale
+    return cell.transform((px, px), Image.AFFINE, (k, 0, cx - px / 2 * k, 0, k, ys[-1] - px * 0.94 * k), Image.BICUBIC) if scale > 0.7 else \
+        cell.resize((round(cell.width * scale), round(cell.height * scale)), Image.LANCZOS).transform((px, px), Image.AFFINE, (1, 0, cx * scale - px / 2, 0, 1, ys[-1] * scale - px * 0.94), Image.NEAREST)
+
+def out(pic, name, n):
+    for side, im in (("", pic), ("r", pic.transpose(Image.FLIP_LEFT_RIGHT))):
+        sprite(day(im, 0.95), f"v2/day/{name}-{side}{n}"); sprite(night(im, 0.86), f"v2/night/{name}-{side}{n}")
+
+def poses(sheet_name, rows):
+    """A sheet of conversation poses. rows: (row, name, height in the 256 px picture)."""
+    im = Image.open(SRC / "v2" / f"{sheet_name}.png").convert("RGBA")
+    c = im.width // 4
+    for r, name, tall in rows:
+        cells = [bare(im.crop((n * c, r * c, (n + 1) * c, (r + 1) * c)), 0.5 if name == "beam" else 0.72) for n in range(4)]
+        first = np.where((np.asarray(cells[0].getchannel("A")) > 200).any(1))[0]
+        for n, cell in enumerate(cells): out(stand(cell, tall / (first[-1] - first[0]), whole=name in ("beam", "friends")), name, n)
+
+def strides(clip, who, frames):
+    """Walk cycles out of a video on green: four people, one per quarter. Herdr
+    plays frames there and back, so one half stride makes a whole walk."""
+    size = 640
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(SRC / "v2" / f"{clip}.mp4"), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True, check=True).stdout
+    film = np.frombuffer(raw, np.uint8).reshape(-1, size, size, 3)
+    h = size // 2
+    for q, (name, scale) in enumerate(who):
+        for n, f in enumerate(frames[q]):
+            c = film[f, q // 2 * h:(q // 2 + 1) * h, q % 2 * h:(q % 2 + 1) * h].astype(np.float32).copy()
+            green = c[..., 1] - np.maximum(c[..., 0], c[..., 2])
+            al = 1 - smooth(green, 58, 128)
+            gaps, _ = ndimage.label(al < 0.5); area = np.bincount(gaps.ravel())
+            specks = (gaps > 0) & (area[gaps] < 45)  # laces and buckles that took on the backdrop
+            rim = ndimage.binary_dilation(al < 0.98, iterations=2)
+            # The backdrop shines onto the rim: take the colour from just inside it.
+            inner = ndimage.binary_erosion(al > 0.97, iterations=2)
+            near = ndimage.distance_transform_edt(~inner, return_distances=False, return_indices=True)
+            c[~inner] = c[near[0], near[1]][~inner]
+            al = np.where(specks, 1, al)
+            limit = np.maximum(c[..., 0], c[..., 2]) + (4 if not name.startswith("boy") else 22)
+            c[..., 1] = np.where(rim | (not name.startswith("boy")), np.minimum(c[..., 1], limit), c[..., 1])
+            lab, _ = ndimage.label(al > 0.5); count = np.bincount(lab.ravel()); count[0] = 0
+            al = al * ndimage.binary_dilation(count[lab] > 60, iterations=2)
+            cell = Image.fromarray(np.dstack([c, al * 255]).clip(0, 255).astype("uint8"))
+            # One fixed crop for the whole clip keeps the bobbing of the body.
+            k = 1 / scale
+            pic = cell.transform((256, 256), Image.AFFINE, (k, 0, 160 - 128 * k, 0, k, 284.5 - 240.6 * k), Image.BICUBIC)
+            out(pic, name, n)
 
 def edge(im, name, thick, px=None):
     """The line drawn around whatever the mouse points at."""
@@ -210,7 +340,7 @@ def sheet(name, rows, stand, px, k=1.0):
                 moved = Image.new("RGBA", cell.size)
                 moved.paste(cell, (c // 2 - (box[0] + box[2]) // 2, int(c * 0.94) - box[3]))
                 cell = moved
-            cell = ground_shadow(cell).resize((px, px), Image.LANCZOS)
+            cell = (bare(cell, 0.9 if action == "couple" else 0.72) if SECOND and action in FOLK else ground_shadow(cell)).resize((px, px), Image.LANCZOS)
             both(cell, f"{action}-{n}", 90, 0.95 * k, 0.86 * k)
             both(cell.transpose(Image.FLIP_LEFT_RIGHT), f"{action}-r{n}", 90, 0.95 * k, 0.86 * k)
 
@@ -363,7 +493,7 @@ def folk2():
             box = cell.getchannel("A").point(lambda v: 255 if v > 200 else 0).getbbox()
             moved = Image.new("RGBA", cell.size)
             moved.paste(cell, (c // 2 - (box[0] + box[2]) // 2, int(c * 0.94) - box[3]))
-            cell = ground_shadow(moved).resize((256, 256), Image.LANCZOS)
+            cell = bare(moved, 0.9 if what == "haggle" else 0.72).resize((256, 256), Image.LANCZOS)
             for side, pic in (("", cell), ("r", cell.transpose(Image.FLIP_LEFT_RIGHT))):
                 sprite(day(pic, 0.95), f"v2/day/{what}-{side}{n}"); sprite(night(pic, 0.86), f"v2/night/{what}-{side}{n}")
 
@@ -396,6 +526,11 @@ JOBS = {
     "props": (props, "props-sheet"), "clouds": (clouds, "cloud-banks"), "sea": (sea, "cloud-sea"), "light": (light,), "foam": (foam,),
     **{f"v2-{n}-{t}": (plot2, n, t) for n in ("camp-2", "hamlet-2", "village-2", "town-2", "city-2") for t in ("day", "night")},
     "v2-life": (life,), "v2-folk": (folk2,), "v2-smoke": (smoke,),
+    "v2-pose-talk": (poses, "folk-talk", [(0, "water-talk", 200), (1, "traveller-talk", 200), (2, "smith-talk", 202), (3, "guard-talk", 230)]),
+    "v2-pose-tale": (poses, "folk-tale", [(0, "lady-talk", 198), (1, "monk-talk", 202), (2, "teller", 156), (3, "youth", 122)]),
+    "v2-pose-life": (poses, "folk-life", [(2, "beam", 208), (3, "friends", 200)]),
+    "v2-walk-a": (strides, "walk-a", [("water-go", 0.866), ("traveller-go", 0.866), ("smith-go", 0.88), ("guard-go", 0.985)], [[26, 29, 31, 34, 36, 39]] * 4),
+    "v2-walk-b": (strides, "walk-b", [("lady-go", 0.866), ("monk-go", 0.866), ("boy-go", 0.72), ("girl-go", 0.70)], [[16, 21, 26, 31, 36, 41]] * 2 + [[20, 22, 24, 26, 28, 30]] * 2),
 }
 
 def again(job, *args):
@@ -407,8 +542,8 @@ def again(job, *args):
 JOBS |= {f"v2-again-{n}": (again, *j) for n, j in list(JOBS.items()) if n.startswith(("terrain", "plot-tavern", "folk", "wild", "props", "cloud", "sea")) or n.endswith("-sheet")}
 
 if __name__ == "__main__":
-    want = sys.argv[1:]
-    todo = [j for n, j in JOBS.items() if not want or any(w in n for w in want)]
+    want = [a for a in sys.argv[1:] if a != "--original"]
+    todo = [j for n, j in JOBS.items() if (n.startswith("v2-") or "--original" in sys.argv) and (not want or any(w in n for w in want))]
     with ProcessPoolExecutor(max_workers=max(2, min(12, (os.cpu_count() or 4) // 2))) as pool:
         for f in [pool.submit(j[0], *j[1:]) for j in todo]: f.result()
     print(len(todo), "jobs done")

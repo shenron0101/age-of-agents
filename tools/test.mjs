@@ -70,7 +70,7 @@ for (let n = 0; n <= 10; n++) {
 assert.deepEqual(seen, [0, 1, 1, 1, 2, 2, 2, 3, 3, 3, 4]);
 console.log("ok");
 // ---- the living world, played through quickly ----
-import { Town, room } from "../mods/age-of-agents/actors.js";
+import { Town, room, half as girth } from "../mods/age-of-agents/actors.js";
 import { Wild } from "../mods/age-of-agents/wild.js";
 import { byClock, timeOf } from "../mods/age-of-agents/daytime.js";
 import { SETTLEMENTS, PEOPLE, FRAMES } from "../mods/age-of-agents/art.js";
@@ -151,9 +151,10 @@ assert.deepEqual(await tell({ mine: true }), [4, 2, 3, 3]);
 console.log("settings ok");
 
 // ---- detailed settlements: paths, seats and what hides whom ----
-import { TOWNS, nearest, solid, hides, ground } from "../mods/age-of-agents/towns.js";
+import { TOWNS, nearest, solid, hides, ground, fixtures } from "../mods/age-of-agents/towns.js";
 
-import { CROWD } from "../mods/age-of-agents/art.js";
+import { CROWD, EARLY } from "../mods/age-of-agents/art.js";
+let told = 0;
 for (const [name, plan] of Object.entries(TOWNS)) {
   const clear = (line, what) => { for (let i = 1; i < line.length; i++) for (let k = 0; k <= 20; k++) { const q = [0, 1].map((j) => line[i - 1][j] + (line[i][j] - line[i - 1][j]) * k / 20); for (const [n, p] of Object.entries(plan.pieces)) assert.ok(!solid(p, q), `${name}: ${what} runs through ${n} at ${q}`); } };
   for (const [a, b, ...mid] of plan.ways) clear([plan.at[a], ...mid, plan.at[b]], `${a}-${b}`);
@@ -167,14 +168,24 @@ for (const [name, plan] of Object.entries(TOWNS)) {
   }
   for (const t of ["day", "night"]) for (const f of [plan.img, `${plan.img}-small`, `${plan.img}-glow`, ...Object.keys(plan.pieces).map((n) => `piece-${plan.img}-${n}`)]) assert.ok(existsSync(`mods/age-of-agents/art/v2/${t}/${f}.webp`), f);
   // A day and a night of town life: nobody shares a seat or cuts through a wall.
-  const t = new Town(), who = [...CROWD.map((kind, i) => ({ key: `p${i}`, role: "person", kind, status: "idle", home: "s", plan, d: plan.d, size: 23 })),
+  let seed = 7; // the same story every run; try others with SEED=n
+  seed += Number(process.env.SEED ?? 0) * 7919;
+  const dice = () => (seed = (seed * 1664525 + 1013904223) % 4294967296) / 4294967296;
+  const t = new Town(dice), who = [...CROWD.map((kind, i) => ({ key: `p${i}`, role: "person", kind, status: "idle", home: "s", plan, d: plan.d, size: 23 })),
     ...["working", "idle", "blocked"].map((status, i) => ({ key: `a${i}`, role: "agent", kind: "dragon", status, home: "s", plan, d: plan.d, size: 40 })),
     ...plan.patrols.map((beat, i) => ({ key: `b${i}`, role: "person", kind: "guard", beat, status: "idle", home: "s", plan, d: plan.d, size: 23 }))];
   let walked = 0, longest = 0, tight = 9;
-  const waits = new Map(), half = (p) => (p.want.size * (p.want.role === "agent" ? 0.36 : p.want.kind === "dog" ? 0.13 : 0.2)) / p.want.d;
+  const waits = new Map(), half = (p) => girth(p.want), names = new Set(); let chats = 0, tales = 0, apart = 0, company = 0, alone = 0, was = new Set();
+  for (const [k, p] of [["teller", plan.tale.teller], ["youth", plan.tale.youth], ...plan.tale.around.map((p) => ["listener", p])]) for (const [n, q] of Object.entries(plan.pieces)) assert.ok(!solid(q, p), `${name}: ${k} inside ${n}`);
   for (const time of ["day", "night"]) for (let i = 0; i < 1600; i++) {
     const now = i * 250 + (time === "night" ? 1e6 : 0);
-    t.sync(who, now, time); t.tick(now);
+    t.sync(who.filter((w) => !(time === "night" && EARLY.has(w.kind))), now, time); t.tick(now);
+    const on = new Set(t.social.scenes.filter((s) => s.on));
+    for (const s of on) if (!was.has(s)) { if (s.tale) tales++; else { chats++; assert.ok(s.cast.length > 1); const [a, b] = s.cast; assert.ok(a.left !== b.left || s.cast.length > 2, "back to back"); } }
+    for (const s of on) for (const p of s.cast) { assert.ok(!(p.moving && (p.speaks || !s.tale)), "talking while walking away"); if (!s.tale) apart = Math.max(apart, Math.hypot(p.to.x - s.cast[0].to.x, p.to.y - s.cast[0].to.y)); }
+    was = on;
+    for (const p of t.people.values()) if (t.social && ["water", "traveller", "smith", "guard", "lady", "monk"].includes(p.want.kind) && !p.want.beat) { if (p.scene) company++; else alone++; }
+    for (const p of t.people.values()) { const l = t.look(p); if (p.want.role === "person") names.add(l.name); if (p.want.kind === "lady") assert.match(l.name, /^lady/); }
     for (const p of t.people.values()) {
       if (p.want.beat) continue;
       if (p.waiting) waits.set(p.key, (waits.get(p.key) ?? 0) + 1); else waits.set(p.key, 0);
@@ -189,10 +200,15 @@ for (const [name, plan] of Object.entries(TOWNS)) {
       if (!p.want.beat) { const q = t.position(p, now); for (const [n, piece] of Object.entries(plan.pieces)) assert.ok(![-0.003, 0.003].every((e) => solid(piece, [q.x, q.y + e])), `${name}: ${p.key} inside ${n}`); }
     }
   }
-  console.log(`  ${name}: ${t.people.size} of ${who.length} out, closest ${tight.toFixed(2)} (1 = touching), longest wait ${longest / 4} s, ${walked} steps`);
+  console.log(`  ${name}: ${t.people.size} of ${who.length} out, closest ${tight.toFixed(2)} (1 = touching), longest wait ${longest / 4} s, ${walked} steps, ${chats} chats, ${tales} tales, in company ${Math.round(100 * company / (company + alone))}%`);
+  assert.ok(chats >= 3 && company / (company + alone) > 0.15 && apart < 0.09, `${name}: ${chats} chats, ${tales} tales, ${apart} apart`);
+  for (const f of [...fixtures(plan, true, false), ...fixtures(plan, false, false)]) names.add(f.name);
+  for (const n of names) for (const side of ["", "r"]) for (const k of FRAMES[n] ?? [0, 1, 2, 3]) for (const dir of ["day/", "day/t/", "night/s/", ...(n === "hen" ? [] : ["night/fire-l/", "night/fire-r/"])]) assert.ok(existsSync(`mods/age-of-agents/art/v2/${dir}${n}-${side}${k}.webp`), `${dir}${n}-${side}${k}`);
   assert.ok(tight > 0.97, `${name}: somebody walked into somebody`);
+  told += tales;
   assert.ok(longest < 60, `${name}: somebody is stuck`);
   assert.ok(walked > 500, `${name}: nobody walks`);
 }
 for (const n of ["cook", "haggle", "monk", "lady", "flame", "flag", "hen", "dog", "dragon-walk", "farm"]) for (const t of ["day", "night"]) for (const step of ["", "s/", "t/"]) for (const k of [0, 3]) assert.ok(existsSync(`mods/age-of-agents/art/v2/${t}/${step}${n}-r${k}.webp`), n);
+assert.ok(told >= 5, `only ${told} stories told`);
 console.log("detailed settlements ok");

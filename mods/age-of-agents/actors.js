@@ -9,27 +9,31 @@
 // ask a resting townsperson to move, or go somewhere else.
 import { hash } from "./world.js";
 import { PEOPLE } from "./art.js";
+import { Social, TALKERS } from "./social.js";
 import { route } from "./roads.js";
-import { nearest, hides, clear } from "./towns.js";
+import { nearest, hides, clear, fixtures } from "./towns.js";
 
 const SPEED = 15; // world units a second
 const FORGE = ["forge", "forge", "market", "hall"];
 const STROLL = ["well", "market", "square", "south", "east", "north", "west", "gate", "hall"];
 const WANDER = ["well", "market", "garden", "wood", "gate", "hall", "chapel"];
-const CHAT = {
-  day: ["Morning.", "Any word from the forge?", "The well is cold today.", "They say the hall is meeting.", "Mind the dragon.", "Another commit, another stone.", "Roads are quiet.", "Winter stores are low."],
-  night: ["One more round!", "I love you, you know that?", "Who moved the door?", "This one's on the smith.", "I can sing. Watch.", "Shh. The dragon's asleep.", "Is that two moons?", "To the realm!"],
-};
+// Where each spends the working day in the detailed settlements.
+const DAY = { water: ["well", "well", "garden", "hall"], traveller: ["gate", "market", "wood"], smith: ["forge", "forge", "forge", "market"], guard: ["gate", "gate", "hall"], lady: ["market", "market", "hall", "chapel"], monk: ["chapel", "garden", "well"], dog: ["hall", "market", "well", "gate"], beam: ["wood", "forge", "gate", "hall"] };
+const PLAY = ["well", "market", "garden", "hall", "gate", "wood"];
+const PACE = { boy: 1.9, girl: 1.9, beam: 0.8, dog: 1.2 };
 const same = (a, b) => a[0] === b[0] && a[1] === b[1];
 const FLAT = 0.55; // the ground is seen aslant: ovals are this much lower than wide
-const half = (w) => (w.size * (w.role === "agent" ? 0.36 : w.kind === "dog" ? 0.13 : 0.2)) / w.d;
+const WIDE = { dog: 0.13, boy: 0.13, girl: 0.13, beam: 0.36 };
+export const half = (w) => (w.size * (w.role === "agent" ? 0.36 : (WIDE[w.kind] ?? 0.2))) / w.d;
 // 1: two ovals touch; less: they overlap.
 export const room = (a, ra, b, rb) => Math.hypot(a.x - b.x, (a.y - b.y) / FLAT) / (ra + rb);
 const ANYWHERE = ["hall", "inn", "market", "well", "gate", "garden", "wood", "call", "den"];
 const xy = (p) => ({ x: p[0], y: p[1] });
 
 export class Town {
-  constructor(random = Math.random) { this.people = new Map(); this.random = random; this.next = Infinity; }
+  constructor(random = Math.random) { this.people = new Map(); this.absent = new Set(); this.random = random; this.next = Infinity; this.social = new Social(this); }
+  half(w) { return half(w); }
+  room(a, ra, b, rb) { return room(a, ra, b, rb); }
   pick(list) { return list[Math.floor(this.random() * list.length)]; }
 
   // wanted: [{ key, home, spots | plan, role: "agent" | "person", kind, status, busy, d, size, beat }]
@@ -39,19 +43,27 @@ export class Town {
     for (const key of this.people.keys()) if (!keys.has(key)) this.people.delete(key);
     const turned = this.time && this.time !== time;
     this.time = time;
-    for (const w of wanted) {
+    // The light turns behind a dark veil: meanwhile townsfolk take new places,
+    // since others are at the tables now, and the children are in bed.
+    if (turned) for (const [key, p] of this.people) if (p.want.plan && !p.want.beat && (p.want.role === "person" || p.moving || p.line?.length || this.near(p.want).some((q) => q.fixed && room(p.to, half(p.want), q.to, q.r) < 1.05))) this.people.delete(key);
+    for (const w of [...wanted].sort((a, b) => (b.role === "agent") - (a.role === "agent"))) { // agents choose first
       let p = this.people.get(w.key);
       if (!p || p.home !== w.home || p.want.plan !== w.plan) {
         this.people.delete(w.key);
-        let name = this.goal(w), at = w.beat ? xy(w.beat[0]) : this.spot(w, name);
+        // Those who found no room at first come in later, through the gate.
+        const late = w.plan && w.role === "person" && !w.beat && this.absent.has(w.key) && !turned;
+        let name = late ? "gate" : this.goal(w), at = w.beat ? xy(w.beat[0]) : this.spot(w, name);
+        if (late && at && this.near(w).some((q) => q.moving && [0, .2, .4, .6, .8, 1].some((f) => room(at, half(w), { x: q.from.x + (q.to.x - q.from.x) * f, y: q.from.y + (q.to.y - q.from.y) * f }, q.r) < 1.5))) at = null;
+        if (!at && late) continue;
         if (!at) for (name of ANYWHERE) if ((at = this.spot(w, name))) break;
-        if (!at && w.role === "person") continue; // full: this one stays at home
+        if (!at && w.role === "person") { this.absent.add(w.key); continue; } // full: this one stays at home
+        this.absent.delete(w.key);
         at ??= this.spot(w, name = this.goal(w), true);
         p = { key: w.key, home: w.home, from: at, to: at, end: at, place: name, seat: at.seat, t0: now, dur: 0, left: true, moving: false, rest: now + 1500 + (hash(w.key) % 9000), status: w.status, want: w };
         this.people.set(w.key, p);
       }
       if (p.status !== w.status || p.busy !== !!w.busy) { if (p.busy !== undefined) { p.rest = now; p.news = true; } p.status = w.status; p.busy = !!w.busy; } // news: set off at once
-      if (turned && w.role === "person") p.rest = Math.min(p.rest, now + (hash(w.key) % 5000)); // dusk or dawn
+      if (turned && w.role === "person") if (!p.scene) p.rest = Math.min(p.rest, now + (hash(w.key) % 5000)); // dusk or dawn
       p.want = w;
     }
   }
@@ -61,15 +73,28 @@ export class Town {
       if (w.plan) return w.status === "working" ? "work" : w.status === "idle" ? "den" : "call";
       return w.status === "working" ? this.pick(FORGE) : w.status === "idle" ? "fire" : "square";
     }
+    if (w.plan) return this.errand(w);
     const { spot, job, night } = PEOPLE[w.kind];
     if (w.busy) return spot;
-    const about = w.plan ? WANDER : STROLL;
     if (this.time === "night") {
       if (!night) return w.kind === "monk" ? "chapel" : this.pick(["hall", "inn"]);
-      if (this.sober) return this.pick(w.plan ? ["hall", "chapel", "gate"] : ["hall", "fire", "square", "gate"]);
-      return w.kind === "guard" && hash(w.key) % 2 ? this.pick(w.plan ? ["gate", "hall"] : ["gate", "square", "hall"]) : this.random() < 0.75 ? "inn" : this.pick(w.plan ? ["hall", "well"] : ["square", "fire", "well"]);
+      if (this.sober) return this.pick(["hall", "fire", "square", "gate"]);
+      return w.kind === "guard" && hash(w.key) % 2 ? this.pick(["gate", "square", "hall"]) : this.random() < 0.75 ? "inn" : this.pick(["square", "fire", "well"]);
     }
-    return this.random() < (job ? 0.6 : 0.3) ? spot : this.pick(about);
+    return this.random() < (job ? 0.6 : 0.3) ? spot : this.pick(STROLL);
+  }
+
+  // Detailed settlements: work by day, company by night; children chase each other.
+  errand(w) {
+    const { kind } = w;
+    if (kind === "girl") { const boy = [...this.people.values()].find((q) => q.home === w.home && q.want.kind === "boy"); if (boy) return boy.place; }
+    if (kind === "boy" || kind === "girl") return this.pick(PLAY);
+    if (this.time === "night") {
+      if (kind === "guard") return this.pick(["gate", "gate", "hall", "inn"]);
+      if (kind === "monk") return this.pick(["chapel", "chapel", "well"]);
+      return this.sober ? this.pick(["hall", "chapel", "gate"]) : this.random() < 0.7 ? "inn" : this.pick(["hall", "well"]);
+    }
+    return this.random() < 0.65 ? this.pick(DAY[kind] ?? WANDER) : this.pick(WANDER);
   }
 
   // Detailed: a free seat. Original: a spot plus a steady personal offset.
@@ -91,9 +116,7 @@ export class Town {
     const list = [];
     for (const q of this.people.values()) if (q.home === w.home && q.key !== w.key && !q.want.beat) { q.r = half(q.want); list.push(q); }
     const r = (0.2 * this.tall) / w.d, day = this.time !== "night", stay = (p, r) => list.push({ to: xy(p), end: xy(p), r, moving: false, fixed: true });
-    if (w.plan.cook) stay(w.plan.cook, r * 1.3);
-    if (day && w.plan.haggle) stay(w.plan.haggle, r * 1.8);
-    if (day) for (const h of w.plan.hens) stay(h, r * 0.4);
+    for (const f of fixtures(w.plan, !day, this.sober)) stay(f.at, r * f.wide);
     return list;
   }
 
@@ -130,9 +153,10 @@ export class Town {
     }
     p.since ??= now;
     const waited = now - p.since;
-    if (waited > 1500 && !q.fixed && !q.moving && q.want.role === "person" && !q.line?.length) q.rest = Math.min(q.rest, now); // excuse me
+    if (waited > 1500 && !q.fixed && !q.moving && q.want.role === "person" && !q.scene && !q.line?.length) q.rest = Math.min(q.rest, now); // excuse me
     if (waited > 4000) { // somewhere else, then
       p.since = null; p.turns = 0; p.line = []; p.waiting = false;
+      if (p.scene) p.scene = null; // the others won't wait
       const place = w.role === "agent" ? this.goal(w) : this.pick(ANYWHERE.slice(0, 7)), next = this.spot(w, place);
       p.tries = (p.tries ?? 0) + 1;
       if (next && p.tries < 3 && Math.hypot(next.x - p.to.x, next.y - p.to.y) > 0.02) { p.line = this.way(p, next); Object.assign(p, { place, seat: next.seat, end: next }); }
@@ -144,7 +168,7 @@ export class Town {
   // How long a stretch takes somebody.
   lasts(w, a, b) {
     if (this.still) return 1;
-    const slow = (this.time === "night" && w.role === "person" ? 0.7 : 1) * (w.plan && w.role === "person" ? 0.75 : 1);
+    const slow = (this.time === "night" && w.role === "person" ? 0.7 : 1) * (w.plan && w.role === "person" ? 0.75 * (PACE[w.kind] ?? 1) : 1);
     return Math.max(1, (Math.hypot(b.x - a.x, b.y - a.y) * w.d / (SPEED * slow)) * 1000);
   }
 
@@ -181,18 +205,32 @@ export class Town {
   // The picture for a person or creature right now; `still` holds one frame.
   look(p) {
     const w = p.want;
-    if (p.waiting && !p.moving) return { name: w.role === "agent" ? `${w.kind}-walk` : w.kind, act: "walk", still: true };
+    if (p.waiting && !p.moving && (w.role === "agent" || !w.plan)) return { name: w.role === "agent" ? `${w.kind}-walk` : w.kind, act: "walk", still: true };
     if (w.role === "agent") {
       const act = p.moving ? "walk" : { working: "work", blocked: "call", done: "call", idle: "sleep" }[w.status];
       return { name: `${w.kind}-${act}`, act };
     }
+    if (w.plan && !w.beat) return this.stance(p);
     const who = PEOPLE[w.kind], dark = this.time === "night", night = dark && !w.busy;
-    if (w.beat) return { name: dark ? "watchman" : "guard", act: "walk", still: !p.moving };
+    if (w.beat) return p.moving ? { name: "guard-go", act: "go" } : { name: "guard-talk", act: "talk", still: true, frame: 0 };
     if (p.moving) return night && !this.sober && who.night === "drunk" ? { name: "drunk", act: "drunk" } : { name: w.kind, act: who.night ? "walk" : w.kind };
     if (w.kind === "dog") return { name: "dog", act: "dog", still: true, frame: 3 };
     if (night && p.place === "inn" && who.night) return { name: who.night, act: who.night };
     if (!night && p.place === who.spot && who.job && who.job !== "guard") return { name: who.job, act: who.job };
     return { name: w.kind, act: "walk", still: true };
+  }
+
+  // Townsfolk of the detailed settlements: always the same person, whatever they do.
+  stance(p) {
+    const { kind } = p.want, night = this.time === "night";
+    if (kind === "dog") return p.moving ? { name: "dog", act: "dog" } : { name: "dog", act: "dog", still: true, frame: 3 };
+    if (kind === "beam") return { name: "beam", act: "beam", still: !p.moving, frame: p.moving ? undefined : 0 };
+    if (!TALKERS.has(kind)) return p.moving ? { name: `${kind}-go`, act: "run" } : { name: `${kind}-go`, act: "run", still: true, frame: 3 };
+    if (p.moving) return night && !this.sober && kind === "traveller" && !p.scene ? { name: "drunk", act: "drunk" } : { name: `${kind}-go`, act: "go" };
+    if (p.scene?.on) return p.speaks ? { name: `${kind}-talk`, act: "talk", frames: [1, 2] } : { name: `${kind}-talk`, act: "talk", still: true, frame: p.laughs ? 3 : 0 };
+    if (!p.scene && kind === "smith" && !night && p.place === "forge") return { name: "hammer", act: "hammer" };
+    if (!p.scene && kind === "smith" && night && p.place === "inn" && !this.sober) return { name: "sing", act: "sing" };
+    return { name: `${kind}-talk`, act: "talk", still: true, frame: 0 };
   }
 
   // Sets off on the next leg of p.line.
@@ -207,18 +245,18 @@ export class Town {
     Object.assign(p, { moving: false, waiting: false, turns: 0, from: p.to, end: p.to, say: null });
     const spot = w.role === "person" && (p.place === "inn" || p.place === PEOPLE[w.kind].spot);
     p.rest = settled ? Infinity : now + (w.beat ? 2500 + this.random() * 6000 : w.role === "agent" ? 9000 + this.random() * 25000 : spot ? 14000 + this.random() * 26000 : 4000 + this.random() * 8000);
-    // Two people resting near each other have a word.
-    if (w.role === "person" && w.kind !== "dog" && !w.beat && !this.quiet && this.random() < 0.5) {
-      const near = [...this.people.values()].find((q) => q !== p && q.home === p.home && q.want.role === "person" && q.want.kind !== "dog" && !q.moving && Math.hypot(q.to.x - p.to.x, q.to.y - p.to.y) < 0.13);
-      if (near) { p.say = this.pick(CHAT[this.time] ?? CHAT.day); p.sayUntil = now + 7000; p.left = near.to.x < p.to.x; near.left = !p.left; }
-    }
+    if (w.kind === "boy" || w.kind === "girl") p.rest = now + (this.random() < 0.2 ? 6000 + this.random() * 6000 : 500 + this.random() * 1200);
+    if (w.kind === "beam") p.rest = now + 3000 + this.random() * 4000;
+    if (w.plan && TALKERS.has(w.kind)) p.rest += 7000; // time to be spoken to
+    if (p.scene) p.rest = Infinity;
+    if (p.scene?.tale) p.left = w.plan.tale.teller[0] < p.to.x;
   }
 
   // Moves the story on. True when something must be drawn again; `next` is
   // when the next leg ends.
   tick(now) {
-    let changed = false;
-    this.next = Infinity;
+    let changed = !this.still && this.social.step(now);
+    this.next = this.still ? Infinity : this.social.next;
     for (const p of this.people.values()) {
       const w = p.want, settled = w.role === "agent" && w.status !== "working";
       if (p.moving && now >= p.t0 + p.dur - 20) {
@@ -230,7 +268,7 @@ export class Town {
       if (!p.moving && p.line?.length) { // waiting for the way to clear
         if (now >= p.hold) { this.go(p, now); if (p.moving || !p.line.length) changed = true; }
         if (!p.moving && p.line.length) this.next = Math.min(this.next, p.hold);
-      } else if (!p.moving && now >= p.rest && !(this.still && w.role === "person")) {
+      } else if (!p.moving && !p.scene && now >= p.rest && !(this.still && w.role === "person")) {
         p.news = false;
         if (w.beat) {
           const back = Math.hypot(p.to.x - w.beat[0][0], p.to.y - w.beat[0][1]) > 0.004;
