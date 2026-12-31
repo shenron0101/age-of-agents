@@ -132,7 +132,11 @@ export const TOWNS = {
 for (const t of Object.values(TOWNS)) for (const k of Object.keys(t.seats)) t.seats[k] = P(t.seats[k]);
 
 const gap = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
-export const nearest = (town, p) => Object.keys(town.at).reduce((a, b) => (gap(town.at[a], p) <= gap(town.at[b], p) ? a : b));
+// The nearest point of the paths, if possible one with nothing in between.
+export function nearest(town, p) {
+  const names = Object.keys(town.at).sort((a, b) => gap(town.at[a], p) - gap(town.at[b], p));
+  return names.find((n) => clear(town, p, town.at[n])) ?? names[0];
+}
 
 // Height of a piece's front edge below x; null beside it.
 export function ground(piece, x) {
@@ -141,6 +145,19 @@ export function ground(piece, x) {
   const i = Math.max(1, b.findIndex((p) => x <= p[0]));
   const [x0, y0] = b[i - 1], [x1, y1] = b[i];
   return y0 + ((y1 - y0) * (x - x0)) / (x1 - x0 || 1);
+}
+// Is a point inside the drawn outline?
+export function within(piece, x, y) {
+  const c = piece.cut;
+  let inside = false;
+  for (let i = 0, j = c.length - 1; i < c.length; j = i++) if ((c[i][1] > y) !== (c[j][1] > y) && x < ((c[j][0] - c[i][0]) * (y - c[i][1])) / (c[j][1] - c[i][1]) + c[i][0]) inside = !inside;
+  return inside;
+}
+// Is a straight walk free of buildings?
+export function clear(plan, a, b) {
+  const n = Math.max(2, Math.ceil(gap(a, b) / 0.004));
+  for (let k = 0; k <= n; k++) { const q = [a[0] + ((b[0] - a[0]) * k) / n, a[1] + ((b[1] - a[1]) * k) / n]; for (const p of Object.values(plan.pieces)) if (solid(p, q)) return false; }
+  return true;
 }
 // Is somebody w wide and h high, with their feet at (x, y), partly behind it?
 export function hides(piece, x, y, w, h) {

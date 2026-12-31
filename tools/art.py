@@ -31,8 +31,17 @@ def sprite(im, name, q=90, graded=True):
         a = np.asarray(im).astype(np.float32); a[..., :3] = np.clip(a[..., :3] * 1.5 + 5, 0, 255); im = Image.fromarray(a.astype("uint8"))
     if graded: im = grade(im, time)
     write(im, f"v2/{time}/{what}", q)
+    if im.width <= 420 and time == "day" and not what.startswith(("flame", "flag", "lantern", "scaffold", "signpost")): edge(im, what, 9 if im.width < 300 else 11, 160)
     if im.width <= 420:
         for step, px in (("s", 112), ("t", 56)): write(im.resize((px, px), Image.LANCZOS), f"v2/{time}/{step}/{what}", 92)
+
+def edge(im, name, thick, px=None):
+    """The line drawn around whatever the mouse points at."""
+    pad = im.getchannel("A").point(lambda v: 255 if v > 150 else 0)
+    ring = ImageChops.subtract(pad.filter(ImageFilter.MaxFilter(thick)), pad)
+    line = Image.new("RGBA", im.size, (255, 232, 168, 0))
+    line.putalpha(ImageChops.lighter(ring, ring.filter(ImageFilter.GaussianBlur(thick * 0.6))))
+    write(line.resize((px, px), Image.LANCZOS) if px else line, f"v2/edge/{name}", 88)
 
 def write(im, name, q=88):
     p = OUT / f"{name}.webp"
@@ -322,13 +331,10 @@ def pieces(name, plan, im, time):
         part, alpha = cut(p, 0)
         part.putalpha(alpha)
         write(part, f"v2/{time}/piece-{name}-{what}", 92)
-        if what == plan["hall"] and time == "day":
+        if time == "day":
             part, alpha = cut(p, 0.02)
-            solid = alpha.point(lambda v: 255 if v > 110 else 0)
-            ring = ImageChops.subtract(solid.filter(ImageFilter.MaxFilter(9)), solid)
-            line = Image.new("RGBA", part.size, (255, 226, 150, 0))
-            line.putalpha(ImageChops.lighter(ring, ring.filter(ImageFilter.GaussianBlur(6))))
-            write(line, f"v2/hall-{name}")
+            part.putalpha(alpha)
+            edge(part, f"piece-{name}-{what}", 9)
 
 def life():
     """Flames, flags, hens and a dog; flames are light, so the night leaves them be."""

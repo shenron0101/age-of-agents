@@ -5,7 +5,7 @@ import { spaces, agents, panes, exec, hc, run, theme, settings, shared, setShare
 import { TILE, assign, invite, place, shape, hash } from "./world.js";
 import { STAGES, stageFor, measure, readGit } from "./growth.js";
 import { SETTLEMENTS, CREATURES, PEOPLE, CROWD, NEWER, SIZE, UNIT, SINGS, PERIOD, FRAMES } from "./art.js";
-import { TOWNS } from "./towns.js";
+import { TOWNS, within } from "./towns.js";
 import { Hall, HALL, plainTerminals } from "./hall.js";
 import { flipbook, still } from "./sprite.js";
 import { Town } from "./actors.js";
@@ -56,7 +56,7 @@ export default class AgeOfAgents extends View {
     cx.timer.every(20000, (cx) => { if (this.awake()) this.refresh(cx); });
     cx.timer.every(500, (cx) => {
       if (this.full) fullSeen = Date.now();
-      if (this.awake()) this.stir(cx);
+      if (this.awake()) { this.stir(cx); if (this.mouse && this.street()) this.pointAt(this.mouse, cx); } // they walk away under it
     });
     cx.timer.every(3000, (cx) => { if (this.awake() && this.set.lastLine && this.street()) this.listen(cx); });
     cx.timer.every(BEAT, (cx) => this.step(cx));
@@ -277,7 +277,7 @@ export default class AgeOfAgents extends View {
       for (let i = 0; i < n; i++) wanted.push({ key: `folk-${s.id}-${i}`, role: "person", kind: towns[s.id].newer ? CROWD[i % CROWD.length] : KINDS[(hash(s.id) + i) % 4], status: "idle", home: s.id, ...ground(s.id), size: this.tall() });
       if (towns[s.id].newer && this.set.folk > 0) towns[s.id].patrols.forEach((beat, i) => wanted.push({ key: `beat-${s.id}-${i}`, role: "person", kind: "guard", beat, status: "idle", home: s.id, ...ground(s.id), size: this.tall() }));
     }
-    this.town.sync(wanted, now, this.time, this.set);
+    this.town.sync(wanted, now, this.time, { ...this.set, tall: this.tall() });
   }
 
   // ---- drawing ----
@@ -340,11 +340,12 @@ export default class AgeOfAgents extends View {
   tall() { return SIZE[this.set.art].person * this.set.persons / 100; }
   beast(kind) { return SIZE[this.set.art].beast(kind) * this.set.animals / 100; }
 
-  puppet(id, name, act, left, frozen, frame, px) {
+  puppet(id, name, act, left, frozen, frame, px, lit) {
     const side = left ? "" : "r", frames = FRAMES[name] ?? [0, 1, 2, 3];
     const cut = this.set.art === "v2" ? this.step2(px) : "", paths = frames.map((k) => this.lit(`${name}-${side}${k}`, px));
+    const edge = (k) => `${ART}v2/edge/${name}-${side}${k}.webp`, on = lit ? "lit" : "";
     const calm = this.set.motion === "still" || (this.set.motion === "calm" && !/^(dragon|bear|tiger|fox)-/.test(name));
-    return frozen || calm ? still(frame === undefined ? paths[1] : this.lit(`${name}-${side}${frame}`, px), `${id}-still${side}${this.time}${cut}`) : flipbook(`${id}-${name}${side}${this.time}${cut}`, paths, PERIOD[act] ?? PERIOD.walk);
+    return frozen || calm ? still(frame === undefined ? paths[1] : this.lit(`${name}-${side}${frame}`, px), `${id}-still${side}${this.time}${cut}`, lit && edge(frame ?? frames[1])) : flipbook(`${id}-${name}${side}${this.time}${cut}${on}`, paths, PERIOD[act] ?? PERIOD.walk, lit && frames.map(edge));
   }
 
   // Two notes bobbing over somebody's head, out of step with each other.
@@ -358,6 +359,55 @@ export default class AgeOfAgents extends View {
   // Clicking something out in the world.
   jest(el, x, y) {
     return el.cursor_pointer().on_click((_e, cx) => { if (this.dragged) return; cx.stop_propagation(); this.tell({ x, y }, cx); });
+  }
+
+  // ---- pointing, up close ----
+  // From afar a settlement is one thing. At street level it is its people,
+  // creatures and buildings: what the mouse is on is found by its drawn shape.
+
+  pick(mx, my) {
+    const z = this.cam.s, wx = this.cam.x + (mx - this.size.width / 2) / z, wy = this.cam.y + (my - this.size.height / 2) / z, now = Date.now();
+    for (const id of Object.keys(this.stages)) {
+      const art = this.art(id), at = this.at(id), x = (wx - at.x) / art.d + 0.5, y = (wy - at.y) / art.d + 0.5;
+      if (x < 0 || x > 1 || y < 0 || y > 1) continue;
+      const people = [];
+      const add = (key, px, py, size, wide, tall, p) => { const s = size / art.d; if (Math.abs(x - px) < s * wide && y < py + s * 0.08 && y > py - s * tall) people.push({ home: id, key, y: py, p, x: at.x + (px - 0.5) * art.d, top: at.y + (py - 0.5) * art.d - size * tall }); };
+      for (const p of this.town.people.values()) if (p.home === id) {
+        const q = this.town.position(p, now), agent = p.want.role === "agent", dog = p.want.kind === "dog";
+        add(p.key, q.x, q.y, p.want.size * (dog ? 0.62 : 1), agent ? 0.42 : dog ? 0.4 : 0.26, agent ? 0.72 : 0.8, p);
+      }
+      if (art.newer && this.set.folk > 0 && this.set.motion === "full") {
+        const day = this.time !== "night";
+        if (art.cook) add(`cook-${id}`, ...art.cook, this.tall(), 0.4, 0.85);
+        if (art.haggle && day) add(`haggle-${id}`, ...art.haggle, this.tall() * 1.1, 0.45, 0.85);
+        if (day) art.hens.forEach((h, i) => add(`hen-${id}-${i}`, ...h, this.tall() * 0.42, 0.4, 0.8));
+      }
+      const built = art.newer ? Object.entries(art.pieces).filter(([, p]) => within(p, x, y)).sort((a, b) => Math.max(...b[1].base.map((q) => q[1])) - Math.max(...a[1].base.map((q) => q[1]))) : [];
+      const hidden = (o) => o.p && art.newer && this.town.behind(o.p, now).some((n) => built.some(([m]) => m === n));
+      const who = people.sort((a, b) => b.y - a.y).find((o) => !hidden(o));
+      if (who) return who;
+      if (built.length) return { home: id, key: `${id}|${built[0][0]}`, piece: built[0][0], x: wx, top: wy };
+      const h = art.spots?.hall; // the original art has no drawn shapes: only its hall
+      if (h && Math.abs(x - h[0]) < 0.09 && y < h[1] + 0.03 && y > h[1] - 0.16) return { home: id, key: `${id}|hall`, piece: "hall", x: wx, top: wy };
+      return { home: id, key: null, x: wx, top: wy };
+    }
+    return null;
+  }
+
+  pointAt(mouse, cx) {
+    this.mouse = mouse;
+    const was = this.point?.key;
+    this.point = mouse && this.street() && !this.grab ? this.pick(mouse.x, mouse.y) : null;
+    if ((this.point?.key ?? null) !== (was ?? null)) cx.notify();
+  }
+
+  press(id, cx) {
+    if (this.mouse) this.point = this.pick(this.mouse.x, this.mouse.y);
+    const o = this.point, s = spaces().find((x) => x.id === (o?.home ?? id)), art = this.art(s.id);
+    if (o?.piece && o.piece === (art.hall ?? "hall")) return this.openHall(s.id);
+    if (o) this.tell({ x: o.x, y: o.top }, cx);
+    if (o?.p?.want.pane) { run("space.select", { id: s.id }); run("agent.focus", { terminal: o.p.key }); }
+    else if (!o?.key && !s.active) { run("space.select", { id: s.id }); this.visit(s, cx); }
   }
 
   outdoors(world, tiles, seen) {
@@ -432,11 +482,12 @@ export default class AgeOfAgents extends View {
       .transition("left", move).transition("top", move).transition("width", move).transition("height", move)
       .child(box(div().absolute().inset_0(), `${from}${this.time}/${art.img}${d > 420 ? "" : "-small"}.webp`))
       .when(this.stages[s.id].info?.dirty, (el) => el.child(box(div().id(`works-${s.id}`).absolute().left(d * ((art.works?.[0] ?? 0.805) - 0.075)).top(d * ((art.works?.[1] ?? 0.51) - 0.15)).size(d * 0.15), this.lit("scaffold", d * 0.15).slice(ART.length))))
-      .child(box(div().id(`ring-${s.id}`).absolute().inset_0().opacity(hovered ? 1 : active ? 0.32 : 0).transition("opacity", 140), `${from}${art.img}-outline.webp`))
+      .child(box(div().id(`ring-${s.id}`).absolute().inset_0().opacity(this.street() ? 0 : hovered ? 1 : active ? 0.32 : 0).transition("opacity", 140), `${from}${art.img}-outline.webp`))
       .child(div().id(`hit-${s.id}`).absolute().left(d * 0.08).top(d * 0.16).w(d * 0.84).h(d * 0.7).cursor_pointer()
         .on_hover((on, cx) => { this.hover = on ? s.id : this.hover === s.id ? null : this.hover; cx.notify(); })
         .on_click((_e, cx) => {
           if (this.dragged) return;
+          if (this.street()) { cx.stop_propagation(); return this.press(s.id, cx); }
           run("space.select", { id: s.id });
           this.visit(s, cx);
           this.tell({ x: at.x, y: at.y - art.d * 0.2 }, cx);
@@ -449,9 +500,9 @@ export default class AgeOfAgents extends View {
     const [l, t, r, b] = art.newer ? art.pieces[art.hall].box : [art.spots.hall[0] - 0.09, art.spots.hall[1] - 0.16, art.spots.hall[0] + 0.09, art.spots.hall[1] + 0.03];
     const el = div().id(`hall-${s.id}`).absolute().left(l * d).top(t * d).w((r - l) * d).h((b - t) * d).cursor_pointer()
       .on_hover((on, cx) => { this.hallHover = on ? s.id : this.hallHover === s.id ? null : this.hallHover; if (on) this.hover = s.id; cx.notify(); })
-      .on_click((_e, cx) => { if (this.dragged) return; cx.stop_propagation(); this.openHall(s.id); });
-    if (art.newer) el.child(div().absolute().left(-0.02 * d).top(-0.02 * d).w((r - l + 0.04) * d).h((b - t + 0.04) * d).id(`hall-ring-${s.id}`).opacity(this.hallHover === s.id ? 1 : 0).transition("opacity", 140)
-      .child(image(`${ART}v2/hall-${art.img}.webp`).id(`hall-img-${s.id}-${art.img}`).size_full()));
+      .on_click((_e, cx) => { if (this.dragged) return; cx.stop_propagation(); if (this.street()) this.press(s.id, cx); else this.openHall(s.id); });
+    if (art.newer) el.child(div().absolute().left(-0.02 * d).top(-0.02 * d).w((r - l + 0.04) * d).h((b - t + 0.04) * d).id(`hall-ring-${s.id}`).opacity(this.hallHover === s.id && !this.street() ? 1 : 0).transition("opacity", 140)
+      .child(image(`${ART}v2/edge/piece-${art.img}-${art.hall}.webp`).id(`hall-img-${s.id}-${art.img}`).size_full()));
     return el;
   }
 
@@ -474,7 +525,7 @@ export default class AgeOfAgents extends View {
     const art = this.art(s.id), at = this.at(s.id), z = this.cam.s, d = art.d, on = this.set;
     if (!art.newer || on.motion !== "full" || this.thrift > 1 || d * z < 150) return;
     const X = (x) => (at.x + (x - 0.5) * d) * z, Y = (y) => (at.y + (y - 0.5) * d) * z, close = d * z > 330, night = this.time === "night";
-    const stage = (id, x, y, px, name, left) => div().id(`${id}-${this.epoch}`).absolute().left(X(x) - px / 2).top(Y(y) - px * 0.94).size(px).child(this.puppet(id, name, name, left, false, undefined, px));
+    const stage = (id, x, y, px, name, left) => div().id(`${id}-${this.epoch}`).absolute().left(X(x) - px / 2).top(Y(y) - px * 0.94).size(px).child(this.puppet(id, name, name, left, false, undefined, px, this.point?.key === id));
     if (on.smoke) {
       art.flames.forEach(([x, y, size], i) => { const px = size * 1.45 * d * z; if (px > 7 && this.spare()) world.child(stage(`flame-${s.id}-${i}`, x, y, px, "flame", i % 2 === 0)); });
       art.flags.forEach(([x, y, size, left, tip], i) => {
@@ -498,7 +549,7 @@ export default class AgeOfAgents extends View {
       }
     }
     if (!close || on.folk === 0) return;
-    const jest = (el, x, y) => this.jest(el, at.x + (x - 0.5) * d, at.y + (y - 0.5) * d - this.tall());
+    const jest = (el) => el.cursor_pointer().on_click((_e, cx) => { if (this.dragged) return; cx.stop_propagation(); this.press(s.id, cx); });
     if (!night) art.hens.forEach(([x, y], i) => { if (this.spare()) world.child(jest(stage(`hen-${s.id}-${i}`, x, y, this.tall() * 0.42 * z, "hen", i % 2 === 0), x, y)); });
     if (art.cook) world.child(jest(stage(`cook-${s.id}`, ...art.cook, this.tall() * z, "cook", true), ...art.cook));
     if (art.haggle && !night) world.child(jest(stage(`haggle-${s.id}`, ...art.haggle, this.tall() * 1.1 * z, "haggle", true), ...art.haggle));
@@ -523,7 +574,14 @@ export default class AgeOfAgents extends View {
       if (art.newer) for (const n of this.town.behind(p, now)) over[n] = Math.max(over[n] ?? 0, y);
     }
     for (const [n, y] of Object.entries(over)) items.push({ y: y + 1e-5, n });
-    for (const { p, n } of items.sort((a, b) => a.y - b.y)) {
+    if (this.point?.piece && this.point.home === s.id && art.newer) items.push({ y: Math.max(over[this.point.piece] ?? 0, ...art.pieces[this.point.piece].base.map((q) => q[1])) + 2e-5, edge: this.point.piece });
+    for (const { p, n, edge } of items.sort((a, b) => a.y - b.y)) {
+      if (edge) {
+        const [l, t, r, b] = art.pieces[edge].box;
+        world.child(div().id(`edge-${s.id}-${edge}`).absolute().left(at.x * z - d / 2 + (l - 0.02) * d).top(at.y * z - d / 2 + (t - 0.02) * d).w((r - l + 0.04) * d).h((b - t + 0.04) * d)
+          .child(image(`${ART}v2/edge/piece-${art.img}-${edge}.webp`).id(`edge-${s.id}-${art.img}-${edge}-img`).size_full()));
+        continue;
+      }
       if (p) { if (p.want.role === "agent" || this.spare()) world.child(this.person(p, now)); continue; }
       const [l, t, r, b] = art.pieces[n].box;
       world.child(div().id(`cover-${s.id}-${n}`).absolute().left(at.x * z - d / 2 + l * d).top(at.y * z - d / 2 + t * d).w((r - l) * d).h((b - t) * d)
@@ -554,20 +612,20 @@ export default class AgeOfAgents extends View {
     if (p.moving && !this.snap) { if (p.leg?.t0 !== p.t0 || p.leg.epoch !== this.epoch) p.leg = { t0: p.t0, epoch: this.epoch, move }; }
     const el = div().id(id).absolute().w(px).h(px).left(X - px / 2).top(Y - px * 0.82)
       .transition("left", p.leg && p.moving && !this.snap ? p.leg.move : move).transition("top", p.leg && p.moving && !this.snap ? p.leg.move : move)
-      .child(this.puppet(id, look.name, look.act, p.left, look.still, look.frame, px));
+      .child(this.puppet(id, look.name, look.act, p.left, look.still, look.frame, px, this.point?.key === w.key));
     if (SINGS.has(look.name) && px > 14) el.children(this.notes(id, px));
     el.cursor_pointer().on_click((_e, cx) => {
       if (this.dragged) return;
       cx.stop_propagation();
+      if (this.street()) return this.press(w.home, cx);
       const spot = this.town.position(p, Date.now());
       this.tell({ x: at.x + (spot.x - 0.5) * w.d, y: at.y + (spot.y - 0.5) * w.d - px / z }, cx);
       if (!w.pane) return;
       run("space.select", { id: w.home });
       run("agent.focus", { terminal: w.key });
     });
-    if (w.role === "agent") el.on_hover((on, cx) => { this.over = on ? w.key : this.over === w.key ? null : this.over; cx.notify(); });
     // One line up close; the rest when nearer still, or pointed at.
-    const close = this.street(), more = this.over === w.key || this.cam.s > this.closeUp() * 1.5;
+    const close = this.street(), more = this.point?.key === w.key || this.cam.s > this.closeUp() * 1.5;
     const line = p.say ?? (close && more && this.set.lastLine && w.role === "agent" ? this.lines[w.key] : null);
     if (this.set.badge && w.role === "agent" && w.status === "blocked" && !(close && this.set.tags)) el.child(div().absolute().top(-6).left(px / 2 - 7).size(14).rounded(7).bg(LIGHT.blocked).flex().items_center().justify_center().text_size(10).font_bold().text_color("#fff").child("!"));
     if (close && ((w.role === "agent" && this.set.tags) || p.say)) {
@@ -659,6 +717,8 @@ export default class AgeOfAgents extends View {
     return div().id("age-of-agents").relative().size_full().overflow_hidden().bg("#12150f")
       .on_size_change((size, cx) => { this.size = { width: size.width / k, height: size.height / k }; this.cam = null; this.rescaled(cx); })
       .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); this.grab = { x: e.position.x, y: e.position.y, cx: this.cam.x, cy: this.cam.y }; this.dragged = false; })
+      .on_mouse_move((e, cx) => this.pointAt({ x: e.local_position.x / k, y: e.local_position.y / k }, cx))
+      .on_hover((on, cx) => { if (!on) this.pointAt(null, cx); })
       .on_window_mouse_move((e, cx) => {
         if (!this.grab) return;
         if (e.pressed_button !== "left") { this.grab = null; return; }

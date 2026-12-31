@@ -42,6 +42,8 @@ export class Wild {
     }
     for (const w of this.walkers) {
       if (w.wait > 0) { w.wait--; if (w.wait === 0) this.onward(w, towns); continue; }
+      if (this.crowded(w)) { w.held = (w.held ?? 0) + 1; continue; } // let the one in front get on
+      w.held = 0;
       if (w.i < w.line.length - 1) { const x = w.line[w.i][0]; w.i++; w.left = w.line[w.i][0] < x; if (w.i === w.line.length - 1) w.wait = 2 + Math.floor(this.random() * 4); }
     }
     this.walkers = this.walkers.filter((w) => !w.gone);
@@ -54,6 +56,13 @@ export class Wild {
       this.flock = { id: ++this.serial, born: this.beat, left, y: 0.15 + this.random() * 0.6, drop: this.random() * 0.2 - 0.05, birds: Array.from({ length: Math.max(1, Math.round(flock * (0.6 + 0.8 * this.random()))) }, (_, i) => ({ dx: (i % 2 ? 1 : -1) * Math.ceil(i / 2) * 26 + this.random() * 10, dy: Math.ceil(i / 2) * 17 + this.random() * 8 })) };
       this.nextFlock = this.beat + this.gap(every, this.random());
     }
+  }
+
+  // Would the next step land on another traveller? Nobody waits for ever.
+  crowded(w) {
+    const n = w.line[w.i + 1];
+    if (!n || (w.held ?? 0) > 4) return false;
+    return this.walkers.some((o) => o !== w && o.tile === w.tile && !(o.wait > 0) && Math.hypot(o.line[o.i][0] - n[0], (o.line[o.i][1] - n[1]) / 0.6) < (w.kind === "cart" || o.kind === "cart" ? 34 : 17));
   }
 
   // Beats until the next flock: from half to one and a half times the wish.
@@ -81,6 +90,10 @@ export class Wild {
     if (!line) { w.gone = true; return; }
     w.line = resample(line, w.kind === "drunk" ? PACE * 0.6 : w.kind === "cart" ? PACE * 1.3 : PACE);
     if (w.kind === "drunk") w.line = w.line.map((p, i) => (i && i < w.line.length - 1 ? [p[0] + (this.random() - 0.5) * 26, p[1] + (this.random() - 0.5) * 16] : p));
+    else { // keep to the right, so those coming the other way pass by
+      const l = w.line, lane = w.kind === "cart" ? 10 : 11;
+      w.line = l.map((p, i) => { if (!i || i === l.length - 1) return p; const dx = l[i + 1][0] - l[i - 1][0], dy = l[i + 1][1] - l[i - 1][1], n = Math.hypot(dx, dy) || 1; return [p[0] - (dy / n) * lane, p[1] + (dx / n) * lane * 0.7]; });
+    }
     Object.assign(w, { i: 0, at: to, wait: 0 });
   }
 
