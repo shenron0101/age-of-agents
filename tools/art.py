@@ -14,7 +14,8 @@ from scipy import ndimage
 ROOT = Path(__file__).resolve().parent.parent
 SRC, OUT = ROOT / "art-src", ROOT / "mods/age-of-agents/art"
 smooth = lambda x, a, b: (lambda t: t * t * (3 - 2 * t))(np.clip((x - a) / (b - a), 0, 1))
-load = lambda name: Image.open(SRC / f"{name}.png").convert("RGBA")
+SNOW = False  # baking the winter pictures: art-src/v2/winter -> art/v2/winter-day and winter-night
+load = lambda name: aligned(name, SRC / f"{name}.png").convert("RGBA") if SNOW else Image.open(SRC / f"{name}.png").convert("RGBA")
 
 SECOND = False  # baking an original job again for the second set: graded, into v2/
 
@@ -38,7 +39,7 @@ def sprite(im, name, q=90, graded=True):
         if time == "night":  # lit by a fire on the left or right; the mod fades it in near flames
             for side in ("l", "r"): write(firelit(plain, side).resize((160, 160), Image.LANCZOS), f"v2/night/fire-{side}/{what}", 88)
     write(im, f"v2/{time}/{what}", q)
-    if im.width <= 420 and time == "day" and who not in FOLK and not what.startswith(("flame", "flag", "lantern", "scaffold", "signpost")): edge(im, what, 9 if im.width < 300 else 11, 160)
+    if im.width <= 420 and not SNOW and time == "day" and who not in FOLK and not what.startswith(("flame", "flag", "lantern", "scaffold", "signpost", "ship", "beacon", "crane")): edge(im, what, 9 if im.width < 300 else 11, 160)
     if im.width <= 420:
         for step, px in (("s", 112), ("t", 56)): write(im.resize((px, px), Image.LANCZOS), f"v2/{time}/{step}/{what}", 92)
 
@@ -135,31 +136,62 @@ def poses(sheet_name, rows):
         first = np.where((np.asarray(cells[0].getchannel("A")) > 200).any(1))[0]
         for n, cell in enumerate(cells): out(stand(cell, tall / (first[-1] - first[0]), whole=name in ("beam", "friends")), name, n)
 
+def footage(clip, size=640):
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(SRC / "v2" / f"{clip}.mp4"), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True, check=True).stdout
+    return np.frombuffer(raw, np.uint8).reshape(-1, size, size, 3)
+
+def keyed(c, green_clothes=False):
+    """A figure off its green screen."""
+    green = c[..., 1] - np.maximum(c[..., 0], c[..., 2])
+    al = 1 - smooth(green, 58, 128)
+    gaps, _ = ndimage.label(al < 0.5); area = np.bincount(gaps.ravel())
+    specks = (gaps > 0) & (area[gaps] < 45)  # laces and buckles that took on the backdrop
+    rim = ndimage.binary_dilation(al < 0.98, iterations=2)
+    # The backdrop shines onto the rim: take the colour from just inside it.
+    inner = ndimage.binary_erosion(al > 0.97, iterations=2)
+    near = ndimage.distance_transform_edt(~inner, return_distances=False, return_indices=True)
+    c[~inner] = c[near[0], near[1]][~inner]
+    al = np.where(specks, 1, al)
+    limit = np.maximum(c[..., 0], c[..., 2]) + (22 if green_clothes else 4)
+    c[..., 1] = np.where(rim | (not green_clothes), np.minimum(c[..., 1], limit), c[..., 1])
+    lab, _ = ndimage.label(al > 0.5); count = np.bincount(lab.ravel()); count[0] = 0
+    al = al * ndimage.binary_dilation(count[lab] > 60, iterations=2)
+    return Image.fromarray(np.dstack([c, al * 255]).clip(0, 255).astype("uint8"))
+
+def embers(im):
+    """Fire stays orange when it is lifted into daylight, instead of turning lime."""
+    a = np.asarray(im).astype(np.float32).copy(); red, g, b = a[..., 0], a[..., 1], a[..., 2]
+    hot = smooth(red - b, 90, 150) * smooth(red, 150, 200)
+    a[..., 1] = g * (1 - hot) + np.minimum(g, red * 0.40 + b * 0.55) * hot
+    return Image.fromarray(a.clip(0, 255).astype("uint8"))
+
+def feats(clip, who):
+    """What creatures do when their work is done. who: (name, flies, frames), one per quarter."""
+    film = footage(clip); h = film.shape[1] // 2
+    for q, (name, flies, frames) in enumerate(who):
+        cells = [keyed(film[f, q // 2 * h:(q // 2 + 1) * h, q % 2 * h:(q % 2 + 1) * h].astype(np.float32).copy()) for f in frames]
+        solid = [np.asarray(c.getchannel("A")) > 128 for c in cells]
+        low = max(np.where(a.any(1))[0][-1] for a in solid)
+        x = np.mean([np.average(np.arange(h), weights=a.sum(0)) for a in solid]); y = np.mean([np.average(np.arange(h), weights=a.sum(1)) for a in solid])
+        dx, dy = (x - h / 2, y - h / 2) if flies else (x - h / 2, low - 0.94 * h)
+        for n, c in enumerate(cells):
+            c = c.transform((h, h), Image.AFFINE, (1, 0, round(dx), 0, 1, round(dy)), Image.NEAREST)
+            out(embers(c) if name.endswith("fire") else c, name, n)
+            if not flies or name.endswith("fire"): continue
+            shade = Image.new("RGBA", (h, h), (6, 7, 12, 0)); shade.putalpha(c.getchannel("A").filter(ImageFilter.GaussianBlur(5)))
+            shade = shade.resize((160, 160), Image.LANCZOS)
+            write(shade, f"v2/shade/{name}-{n}", 80); write(shade.transpose(Image.FLIP_LEFT_RIGHT), f"v2/shade/{name}-r{n}", 80)
+
 def strides(clip, who, frames):
     """Walk cycles out of a video on green: four people, one per quarter. Herdr
     plays frames there and back, so one half stride makes a whole walk."""
     size = 640
-    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(SRC / "v2" / f"{clip}.mp4"), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True, check=True).stdout
-    film = np.frombuffer(raw, np.uint8).reshape(-1, size, size, 3)
+    film = footage(clip, size)
     h = size // 2
     for q, (name, scale) in enumerate(who):
         for n, f in enumerate(frames[q]):
             c = film[f, q // 2 * h:(q // 2 + 1) * h, q % 2 * h:(q % 2 + 1) * h].astype(np.float32).copy()
-            green = c[..., 1] - np.maximum(c[..., 0], c[..., 2])
-            al = 1 - smooth(green, 58, 128)
-            gaps, _ = ndimage.label(al < 0.5); area = np.bincount(gaps.ravel())
-            specks = (gaps > 0) & (area[gaps] < 45)  # laces and buckles that took on the backdrop
-            rim = ndimage.binary_dilation(al < 0.98, iterations=2)
-            # The backdrop shines onto the rim: take the colour from just inside it.
-            inner = ndimage.binary_erosion(al > 0.97, iterations=2)
-            near = ndimage.distance_transform_edt(~inner, return_distances=False, return_indices=True)
-            c[~inner] = c[near[0], near[1]][~inner]
-            al = np.where(specks, 1, al)
-            limit = np.maximum(c[..., 0], c[..., 2]) + (4 if not name.startswith("boy") else 22)
-            c[..., 1] = np.where(rim | (not name.startswith("boy")), np.minimum(c[..., 1], limit), c[..., 1])
-            lab, _ = ndimage.label(al > 0.5); count = np.bincount(lab.ravel()); count[0] = 0
-            al = al * ndimage.binary_dilation(count[lab] > 60, iterations=2)
-            cell = Image.fromarray(np.dstack([c, al * 255]).clip(0, 255).astype("uint8"))
+            cell = keyed(c, name.startswith("boy"))
             # One fixed crop for the whole clip keeps the bobbing of the body.
             k = 1 / scale
             pic = cell.transform((256, 256), Image.AFFINE, (k, 0, 160 - 128 * k, 0, k, 284.5 - 240.6 * k), Image.BICUBIC)
@@ -174,6 +206,9 @@ def edge(im, name, thick, px=None):
     write(line.resize((px, px), Image.LANCZOS) if px else line, f"v2/edge/{name}", 88)
 
 def write(im, name, q=88):
+    if SNOW:
+        if not name.startswith(("v2/day/", "v2/night/")): return  # outlines are shared with the other season
+        name = name.replace("v2/", "v2/winter-", 1)
     p = OUT / f"{name}.webp"
     p.parent.mkdir(parents=True, exist_ok=True)
     im.save(p, quality=q, method=4)
@@ -181,6 +216,7 @@ def write(im, name, q=88):
 # ---- light: the paintings are dusk; day lifts them, night sinks them into blue ----
 
 def day(im, k=1.0):
+    if SNOW: k *= 0.70  # snow is bright enough as it is
     a = np.asarray(im.convert("RGBA")).astype(np.float32) / 255
     rgb = a[..., :3] ** 0.76 * 1.2 * k * np.array([1.02, 1.0, 0.95], np.float32)
     grey = rgb.mean(2, keepdims=True)
@@ -188,10 +224,11 @@ def day(im, k=1.0):
     return Image.fromarray((np.clip(np.dstack([rgb, a[..., 3:]]), 0, 1) * 255).astype("uint8"))
 
 def night(im, k=0.5, lights=True):
+    if SNOW: k *= 0.66
     a = np.asarray(im.convert("RGBA")).astype(np.float32) / 255
     rgb = a[..., :3]
     grey = rgb.mean(2, keepdims=True)
-    blue = (grey + (rgb - grey) * 0.6) * k * np.array([0.72, 0.9, 1.32], np.float32)
+    blue = (grey + (rgb - grey) * 0.6) * k * np.array((0.84, 0.94, 1.14) if SNOW else (0.72, 0.9, 1.32), np.float32)
     if lights:  # fire, lamps and lit windows stay warm
         w = smooth(rgb[..., 0] - rgb[..., 2], 0.3, 0.5) * smooth(rgb[..., 0], 0.5, 0.75)
         w = ndimage.gaussian_filter(w, 1.5)[..., None]
@@ -407,7 +444,8 @@ def foam():
 
 def unkey(name):
     """The painting without its magenta backdrop, and without its pink tinge."""
-    c = np.asarray(Image.open(SRC / "v2" / f"{name}.png").convert("RGB")).astype(np.float32)
+    path = SRC / "v2" / f"{name}.png"
+    c = np.asarray((aligned(name, path) if SNOW else Image.open(path)).convert("RGB")).astype(np.float32)
     back = np.median(np.concatenate([c[:60].reshape(-1, 3), c[-60:].reshape(-1, 3)]), axis=0)
     tinge = lambda x: np.minimum(x[..., 0], x[..., 2]) - x[..., 1]
     a = 1 - np.clip((tinge(c) - 14) / (tinge(back[None])[0] * 0.8 - 14), 0, 1)
@@ -420,11 +458,101 @@ def unkey(name):
     fg[..., 0] -= over; fg[..., 2] -= over
     return Image.fromarray(np.dstack([fg, a * 255]).clip(0, 255).astype("uint8"))
 
+def aligned(name, path):
+    """The winter picture moved onto its summer one: it comes back a touch larger
+    or shifted. Where each block went is measured, and one straight fit undoes it."""
+    was, now = Image.open(path).convert("RGBA"), Image.open(SRC / "v2/winter" / f"{name}.png").convert("RGBA")
+    flat = lambda im: np.asarray(Image.alpha_composite(Image.new("RGBA", im.size, (60, 60, 60, 255)), im).convert("L").resize((1024, round(1024 * im.height / im.width)), Image.LANCZOS)).astype(float)
+    lines = lambda a: np.hypot(ndimage.sobel(a, 0), ndimage.sobel(a, 1))
+    size, n, win = now.size, 128, np.outer(np.hanning(128), np.hanning(128))
+    a, whole = lines(flat(was)), np.eye(3)
+    for _ in range(3):
+        k = size[0] / 1024
+        b = lines(flat(now.transform(size, Image.AFFINE, tuple((np.diag([k, k, 1]) @ whole @ np.diag([1 / k, 1 / k, 1]))[:2].ravel()), Image.BICUBIC)))
+        spots, went = [], []
+        for y in range(0, a.shape[0] - n + 1, 64):
+            for x in range(0, 1024 - n + 1, 64):
+                p, q = a[y:y + n, x:x + n], b[y:y + n, x:x + n]
+                if p.std() < 12 or q.std() < 12: continue
+                f = np.conj(np.fft.fft2((p - p.mean()) * win)) * np.fft.fft2((q - q.mean()) * win)
+                c = ndimage.gaussian_filter(np.fft.ifft2(f / (np.abs(f) + 1e-3)).real, 1, mode="wrap")
+                i, j = np.unravel_index(c.argmax(), c.shape); i, j = (i + 64) % n - 64, (j + 64) % n - 64
+                if np.hypot(i, j) < 24 and c.max() > 5 * c.std(): spots.append((x + 64, y + 64, 1)); went.append((j, i))
+        spots, went = np.array(spots, float), np.array(went, float)
+        near = np.hypot(*(went - np.median(went, axis=0)).T) < 7
+        fit = np.linalg.lstsq(spots[near], went[near], rcond=None)[0].T
+        whole = whole @ np.vstack([np.eye(2, 3) + fit, [0, 0, 1]])
+    return now.transform(size, Image.AFFINE, tuple((np.diag([k, k, 1]) @ whole @ np.diag([1 / k, 1 / k, 1]))[:2].ravel()), Image.BICUBIC)
+
+def events():
+    """Ships, beacons and building cranes; part of the sheet came back on white."""
+    c = np.asarray(Image.open(SRC / "v2/events-sheet.png").convert("RGBA")).astype(np.float32).copy()
+    pale = smooth(c[..., :3].min(2), 196, 236) * (np.ptp(c[..., :3], axis=2) < 26)
+    c[..., 3] *= 1 - pale
+    c[..., 3][c[..., 3] < 90] = 0
+    im = Image.fromarray(c.astype("uint8")); q = im.width // 4
+    for r, name in enumerate(("ship", "shipf", "beacon", "crane")):
+        cells = [im.crop((n * q, r * q, (n + 1) * q, (r + 1) * q)) for n in range(4)]
+        for n, cell in enumerate(cells):
+            a = np.asarray(cell.getchannel("A")); lab, _ = ndimage.label(a > 100); count = np.bincount(lab.ravel()); count[0] = 0
+            keep = ndimage.binary_dilation(count[lab] > (260 if name != "crane" else 120), iterations=3)
+            cell.putalpha(Image.fromarray((a * keep).astype("uint8")))
+            solid = np.where(np.asarray(cell.getchannel("A")).max(1) > 150)[0]
+            feet = np.where(np.asarray(cell.getchannel("A"))[solid[-1] - 40:solid[-1]].max(0) > 150)[0]
+            moved = cell.transform((q, q), Image.AFFINE, (1, 0, (feet[0] + feet[-1]) // 2 - q // 2 if name != "crane" else 0, 0, 1, int(solid[-1] - q * 0.94)), Image.NEAREST).resize((256, 256), Image.LANCZOS)
+            if name == "beacon": moved = embers(moved)
+            for side, pic in (("", moved), ("r", moved.transpose(Image.FLIP_LEFT_RIGHT))):
+                sprite(day(pic, 0.95), f"v2/day/{name}-{side}{n}"); sprite(night(pic, 0.86), f"v2/night/{name}-{side}{n}")
+
+def sky():
+    """Weather, sparks and rings, all drawn here."""
+    def dots(n, count, size, seed, streak=0):
+        rng, a = np.random.default_rng(seed), np.zeros((n, n), np.float32)
+        y, x = np.mgrid[0:n, 0:n].astype(np.float32)
+        for _ in range(count):
+            cx, cy, r, k = rng.uniform(0, n), rng.uniform(0, n), rng.uniform(*size), rng.uniform(0.45, 1)
+            dx, dy = (x - cx + n / 2) % n - n / 2, (y - cy + n / 2) % n - n / 2  # the picture repeats without a seam
+            d = ((dx + dy * 0.12) / r) ** 2 + (dy / (r * streak)) ** 2 if streak else (dx ** 2 + dy ** 2) / r ** 2
+            a = np.maximum(a, np.exp(-d * 1.6) * k)
+        return a
+    paint = lambda a, rgb, k: Image.fromarray(np.dstack([np.full(a.shape, c) for c in rgb] + [np.clip(a * k, 0, 255)]).astype("uint8"))
+    write(paint(dots(512, 60, (2.2, 4.6), 1), (255, 255, 255), 235), "v2/sky/snow-0", 80)
+    write(paint(dots(512, 130, (1.3, 2.4), 2), (240, 246, 255), 190), "v2/sky/snow-1", 80)
+    for n in range(4): write(paint(dots(512, 90, (0.7, 1.1), 10 + n, 26), (190, 208, 230), 120), f"v2/sky/rain-{n}", 80)
+    # Drifting mist
+    rng = np.random.default_rng(5); mist = sum(ndimage.zoom(rng.random((k // 2 + 1, k + 1)), (256 / (k // 2 + 1), 512 / (k + 1)), order=3) * w for k, w in ((4, .5), (8, .3), (16, .2)))
+    y, x = np.mgrid[-1:1:256j, -1:1:512j]
+    write(paint(np.clip((mist - 0.30) * 2.4, 0, 1) * smooth(1 - np.hypot(x, y), 0, 0.55), (206, 214, 226), 175).resize((1024, 512), Image.BICUBIC), "v2/sky/mist", 80)
+    # Fireworks: every spark a streak with a bright head, falling a little
+    n = 320
+    for look, (tone, tip) in enumerate((((255, 176, 60), (255, 244, 200)), ((255, 70, 48), (255, 214, 170)), ((90, 160, 255), (225, 240, 255)))):
+        rng, trail, head = np.random.default_rng(30 + look), Image.new("L", (n * 2, n * 2)), Image.new("L", (n * 2, n * 2))
+        for ring, count in ((1.0, 34), (0.62, 22)):
+            for i in range(count):
+                t, far = i / count * 2 * np.pi + rng.uniform(-.08, .08), ring * rng.uniform(0.82, 1.0) * n * 0.86
+                pts = [(n + np.cos(t) * far * f, n + np.sin(t) * far * f + (f ** 2) * n * 0.10) for f in np.linspace(0.45, 1, 9)]
+                for k in range(8): ImageDraw.Draw(trail).line((pts[k], pts[k + 1]), fill=int(40 + 24 * k), width=3)
+                ex, ey = pts[-1]; ImageDraw.Draw(head).ellipse((ex - 5, ey - 5, ex + 5, ey + 5), fill=255)
+        t, h = (np.asarray(p.filter(ImageFilter.GaussianBlur(1.2))).astype(np.float32) / 255 for p in (trail, head))
+        halo = np.asarray(trail.filter(ImageFilter.GaussianBlur(14))).astype(np.float32) / 255 * 1.3 + np.asarray(head.filter(ImageFilter.GaussianBlur(9))).astype(np.float32) / 255 * 1.5
+        a = np.clip(t + h + halo * 0.6, 0, 1); w = np.clip(h + t * 0.35, 0, 1)[..., None]
+        rgb = np.array(tone) * (1 - w) + np.array(tip) * w
+        write(Image.fromarray(np.dstack([rgb, a * 255]).clip(0, 255).astype("uint8")).resize((n, n), Image.LANCZOS), f"v2/sky/burst-{look}", 90)
+    # A roar rolling out over the ground, a glint of water, and evening light
+    y, x = np.mgrid[-1:1:320j, -1:1:320j]; d = np.hypot(x, y)
+    write(paint(np.exp(-((d - 0.80) / 0.055) ** 2) + 0.35 * np.exp(-((d - 0.62) / 0.12) ** 2), (255, 236, 196), 200).resize((n, round(n * 0.55)), Image.LANCZOS), "v2/sky/ring", 85)  # lying on the ground
+    y, x = np.mgrid[-1:1:48j, -1:1:48j]
+    write(paint(np.exp(-np.abs(x) * 9 - np.abs(y) * 22) + np.exp(-np.abs(x) * 30 - np.abs(y) * 14) * 0.7 + np.exp(-(x * x + y * y) * 60), (236, 248, 255), 255), "v2/sky/glint", 90)
+    y, x = np.mgrid[0:1:256j, 0:1:256j]
+    sun = np.exp(-np.hypot(x - 0.05, y - 0.0) * 1.35); edge_ = smooth(np.hypot((x - .5) * 1.15, (y - .5) * 1.15), 0.38, 0.8)
+    a = np.clip(sun * 0.46 + edge_ * 0.42, 0, 0.8); k = (edge_ * 0.42 / np.maximum(a, 1e-3)).clip(0, 1)[..., None]
+    write(Image.fromarray(np.dstack([np.array([255, 164, 72]) * (1 - k) + np.array([18, 10, 8]) * k, a * 255]).clip(0, 255).astype("uint8")), "v2/sky/golden", 90)
+
 def ragged(im):
     """The rim of the ground melts into the land; roofs and towers stay crisp."""
     alpha = np.asarray(im.getchannel("A")).astype(float)
-    soft = ndimage.gaussian_filter(ndimage.minimum_filter(alpha, 25), 11)
-    w = smooth(np.linspace(0, 1, im.height)[:, None], 0.45, 0.6)
+    soft = ndimage.gaussian_filter(ndimage.minimum_filter(alpha, 61), 26)
+    w = smooth(np.linspace(0, 1, im.height)[:, None], 0.36, 0.54)
     im.putalpha(Image.fromarray((alpha * (1 - w) + np.minimum(alpha, soft) * w).astype("uint8")))
     return im
 
@@ -461,7 +589,7 @@ def pieces(name, plan, im, time):
         part, alpha = cut(p, 0)
         part.putalpha(alpha)
         write(part, f"v2/{time}/piece-{name}-{what}", 92)
-        if time == "day":
+        if time == "day" and not SNOW:
             part, alpha = cut(p, 0.02)
             part.putalpha(alpha)
             edge(part, f"piece-{name}-{what}", 9)
@@ -529,6 +657,9 @@ JOBS = {
     "v2-pose-talk": (poses, "folk-talk", [(0, "water-talk", 200), (1, "traveller-talk", 200), (2, "smith-talk", 202), (3, "guard-talk", 230)]),
     "v2-pose-tale": (poses, "folk-tale", [(0, "lady-talk", 198), (1, "monk-talk", 202), (2, "teller", 156), (3, "youth", 122)]),
     "v2-pose-life": (poses, "folk-life", [(2, "beam", 208), (3, "friends", 200)]),
+    "v2-flight": (feats, "flight", [("dragon-fly", True, [36, 42, 47, 52, 57, 62]), ("dragon-up", True, [36, 42, 48, 54, 60, 66]), ("dragon-fire", True, [48, 53, 58, 62, 66, 72]), ("dragon-roar", False, [12, 18, 22, 26, 32, 38])]),
+    "v2-feats": (feats, "feats", [("bear-roar", False, [66, 57, 52, 48, 44, 38]), ("tiger-run", False, [0, 2, 4, 6, 8, 10]), ("fox-run", False, [0, 2, 3, 4, 6, 8]), ("tiger-roar", False, [70, 75, 79, 83, 88, 94])]),
+    "v2-events": (events,), "v2-sky": (sky,),
     "v2-walk-a": (strides, "walk-a", [("water-go", 0.866), ("traveller-go", 0.866), ("smith-go", 0.88), ("guard-go", 0.985)], [[26, 29, 31, 34, 36, 39]] * 4),
     "v2-walk-b": (strides, "walk-b", [("lady-go", 0.866), ("monk-go", 0.866), ("boy-go", 0.72), ("girl-go", 0.70)], [[16, 21, 26, 31, 36, 41]] * 2 + [[20, 22, 24, 26, 28, 30]] * 2),
 }
@@ -540,6 +671,14 @@ def again(job, *args):
     finally: SECOND = False
 
 JOBS |= {f"v2-again-{n}": (again, *j) for n, j in list(JOBS.items()) if n.startswith(("terrain", "plot-tavern", "folk", "wild", "props", "cloud", "sea")) or n.endswith("-sheet")}
+
+def winter(job, *args):
+    global SECOND, SNOW
+    SNOW = True; SECOND = job in (terrain, plot)
+    try: job(*args)
+    finally: SNOW = SECOND = False
+
+JOBS |= {f"v2-winter-{n.removeprefix('v2-')}": (winter, *j) for n, j in list(JOBS.items()) if n.startswith(("terrain", "plot-tavern")) or (n.startswith("v2-") and j[0] is plot2)}
 
 if __name__ == "__main__":
     want = [a for a in sys.argv[1:] if a != "--original"]

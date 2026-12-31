@@ -212,3 +212,41 @@ for (const [name, plan] of Object.entries(TOWNS)) {
 for (const n of ["cook", "haggle", "monk", "lady", "flame", "flag", "hen", "dog", "dragon-walk", "farm"]) for (const t of ["day", "night"]) for (const step of ["", "s/", "t/"]) for (const k of [0, 3]) assert.ok(existsSync(`mods/age-of-agents/art/v2/${t}/${step}${n}-r${k}.webp`), n);
 assert.ok(told >= 5, `only ${told} stories told`);
 console.log("detailed settlements ok");
+// ---- the big moments ----
+import { Show, news } from "../mods/age-of-agents/show.js";
+import { seasonOf, weatherOf } from "../mods/age-of-agents/daytime.js";
+assert.deepEqual([[10, 30], [11, 1], [1, 28], [2, 1]].map(([m, d]) => seasonOf("auto", new Date(2026, m, d))), ["autumn", "winter", "winter", "autumn"]);
+const skies = { winter: new Set(), autumn: new Set() };
+for (const s of ["winter", "autumn"]) for (let h = 0; h < 2400; h += 2) skies[s].add(weatherOf("auto", s, new Date(2027, 0, 1, h)));
+assert.deepEqual([...skies.winter].sort(), ["fair", "mist", "snow"]); assert.deepEqual([...skies.autumn].sort(), ["fair", "mist", "rain"]);
+assert.equal(weatherOf("foul", "winter", new Date()), "snow"); assert.equal(weatherOf("fair", "autumn", new Date()), "fair");
+const repo = (total, unpushed, branch = "main") => ({ total, unpushed, branch });
+assert.deepEqual(news(repo(3, 1), repo(4, 2)), { commits: 1, pushed: false });
+assert.deepEqual(news(repo(4, 2), repo(4, 0)), { commits: 0, pushed: true });
+assert.deepEqual(news(repo(4, null), repo(4, 0)), { commits: 0, pushed: true });
+assert.deepEqual(news(repo(4, null), repo(4, null)), { commits: 0, pushed: false });
+assert.deepEqual(news(repo(4, 0), repo(9, 0, "other")), {}); assert.deepEqual(news(null, repo(1, 0)), {});
+{ // who has finished: only after real work, once, and not when the map has just opened
+  const show = new Show(), look = (status, now) => show.finished([{ key: "a", status }], now).length;
+  assert.deepEqual([look("idle", 0), look("working", 1000), look("idle", 4000), look("working", 5000), look("done", 20000), look("idle", 21000), look("working", 22000), look("done", 40000), look("working", 41000), look("done", 70000)], [0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+  assert.equal(new Show().finished([{ key: "b", status: "done" }], 0).length, 0);
+}
+for (let slot = 0; slot < 10; slot++) for (const kind of ["dragon", "bear", "tiger", "fox"]) for (const wide of [250, 1500]) {
+  const show = new Show(), land = shape(Object.fromEntries(Array.from({ length: 10 }, (_, i) => [i, i])), 1), tile = land.tiles[Math.floor(slot / 5)], c = place(slot, land.cols), at = { x: c.x + 20, y: c.y + 10 };
+  const act = show.perform({ key: "k", kind, home: "s", at, size: 50, town: { ...c, d: 270 }, view: { x: c.x, y: c.y, w: wide, h: wide * 0.8 }, road: { tile, terrain: tile.terrain, clearing: slot % 5 } }, 0);
+  const last = act.legs.at(-1), all = act.legs.reduce((s, l) => s + l.dur, 0), names = new Set(act.legs.map((l) => l.name));
+  assert.ok(Math.hypot(last.x - at.x, last.y - at.y) < 1 && last.h === 0, `${kind} is not back home`);
+  assert.ok(all > 3000 && all < 32000, `${kind} takes ${all}`);
+  assert.ok(act.legs.every((l) => [l.x, l.y, l.h, l.dur].every(Number.isFinite) && l.dur > 100));
+  if (kind === "dragon") assert.ok(names.has("dragon-fire") && names.has("dragon-up") && names.has("dragon-fly"));
+  for (const n of names) for (const t of ["day", "night"]) for (const s of ["", "r"]) for (const k of FRAMES[n]) assert.ok(existsSync(`mods/age-of-agents/art/v2/${t}/${n}-${s}${k}.webp`), `${n}-${s}${k}`);
+  let now = 0, steps = 0;
+  while (show.acts.length || show.sparks.length) { assert.ok(steps++ < 400, "never ends"); show.tick(now); for (const s of show.sparks) if (now >= s.at) s.seen ??= now; now = Math.max(now + 10, Math.min(show.next, now + 5000)); }
+  assert.ok(now < all + 9000);
+}
+for (const terrain of [1, 2]) for (const near of [[0, 0], [450, 600], [900, 1200]]) {
+  const show = new Show(), act = show.ship({ home: "s", tile: { x: 0, y: 0 }, terrain, near }, 0);
+  assert.ok(act.legs.length >= 5 && act.legs.at(-1).y > 1100); assert.equal(show.ship({ home: "s", tile: { x: 0, y: 0 }, terrain, near }, 0), null);
+}
+for (const t of ["winter-day", "winter-night"]) for (const n of ["terrain-1", "terrain-2", "terrain-3", "terrain-3-flip", "tavern-1", ...Object.values(TOWNS).flatMap((o) => [o.img, `${o.img}-small`, `${o.img}-glow`, ...Object.keys(o.pieces).map((k) => `piece-${o.img}-${k}`)])]) assert.ok(existsSync(`mods/age-of-agents/art/v2/${t}/${n}.webp`), `${t}/${n}`);
+console.log("big moments ok");

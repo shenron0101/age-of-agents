@@ -15,6 +15,8 @@ export const GROUPS = [
     { kind: "text", key: "base", label: "Main branch", placeholder: "found by itself" },
   ] },
   { id: "world", title: "World", items: [
+    pick("season", "Season", [["auto", "Calendar"], ["autumn", "Autumn"], ["winter", "Winter"]], "Calendar: snow from December to February. Detailed art only."),
+    pick("weather", "Weather", [["auto", "Changing"], ["fair", "Fair"], ["foul", "Rain or snow"]]),
     sw("rivers", "Rivers flow"),
     sw("birds", "Birds"),
     slide("birdEvery", "A flock every", 15, 300, 15, "s"),
@@ -35,6 +37,13 @@ export const GROUPS = [
     sw("tags", "Name tags up close"),
     sw("lastLine", "Last line of output"),
     sw("badge", "\"Needs you\" badge"),
+  ] },
+  { id: "moments", title: "Big moments", items: [
+    sw("feats", "Creatures celebrate", "When an agent finishes: the dragon flies, the bear roars, the tiger leaps, the fox runs with the news."),
+    sw("events", "Fireworks and ships", "A commit lights fireworks, a push sends a ship downriver, a new stage is raised before your eyes."),
+    sw("beacons", "Beacons", "Lit while an agent there needs you."),
+    sw("storms", "Storm clouds", "They gather over uncommitted changes."),
+    pick("tour", "Cinematic tour", [["off", "Off"], ["full", "Full window"], ["always", "Always"]], "The camera wanders when the map has been left alone for two minutes."),
   ] },
   { id: "jokes", title: "Jokes", items: [
     sw("jokes", "Jokes when I click"),
@@ -85,6 +94,7 @@ export function defaults(config = {}, look = {}) {
     rivers: config.rivers !== false, birds: config.birds !== false, birdEvery: 60, flock: 5, travellers: config.travellers !== false, lanterns: true, smoke: true,
     folk: config.max_ambient ?? 14, animals: 100, persons: 100, talk: true, revelry: config.revelry !== false, notes: true,
     tags: true, lastLine: true, badge: true,
+    season: "auto", weather: "auto", feats: true, events: true, beacons: true, storms: true, tour: "full",
     jokes: true, market: "live", jokeSecs: 8,
     time: look.time ?? "auto", dayFrom: from, dayTo: to,
     art: "v2", bloom: true, motion: "full", labels: "always",

@@ -26,7 +26,7 @@ export class Wild {
       const nx = -(b[1] - a[1]) / len, ny = (b[0] - a[0]) / len;
       const dx = tile.flip ? a[0] - b[0] : b[0] - a[0];
       const angle = ((Math.round(Math.atan2(b[1] - a[1], dx) / (Math.PI / 12)) % 12) + 12) % 12;
-      out.push({ id: `${tile.index}~${id}`, x: tile.x + mirror(tile.flip, a[0] + nx * across), y: tile.y + a[1] + ny * across, look: ((h >> 7) % 3), angle, size: 54 + ((h >> 10) % 26), end: i === 0 || i === pts.length - 2 || BRIDGES[tile.terrain].some((q) => Math.hypot(q[0] - a[0], q[1] - a[1]) < 48) });
+      out.push({ id: `${tile.index}~${id}`, x: tile.x + mirror(tile.flip, a[0] + nx * across), y: tile.y + a[1] + ny * across, look: ((h >>> 7) % 3), angle, size: 54 + ((h >>> 10) % 26), end: i === 0 || i === pts.length - 2 || BRIDGES[tile.terrain].some((q) => Math.hypot(q[0] - a[0], q[1] - a[1]) < 48) });
     }
     return out;
   }

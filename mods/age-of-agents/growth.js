@@ -36,13 +36,14 @@ export async function readGit(exec, cwd, on, preferred, { mine = false, noMerges
     only.push("--fixed-strings", `--author=<${me || "nobody"}>`);
   }
   const count = (...what) => git("rev-list", "--count", ...only, ...what);
-  const [total, week, month, quarter, ahead, dirty] = await Promise.all([
+  const [total, week, month, quarter, ahead, dirty, unpushed] = await Promise.all([
     count("HEAD"), count("--since=7.days", "HEAD"), count("--since=30.days", "HEAD"), count("--since=90.days", "HEAD"),
     onDefault ? Promise.resolve({ code: 0, stdout: "0" }) : count(`${base}..HEAD`),
-    git("status", "--porcelain", "--untracked-files=normal"),
+    git("status", "--porcelain", "--untracked-files=normal"), git("rev-list", "--count", "@{upstream}..HEAD"),
   ]);
   return {
     branch, base, onDefault, total: num(total), week: num(week), month: num(month), quarter: num(quarter), ahead: num(ahead),
+    unpushed: unpushed.code === 0 ? num(unpushed) : null, // null: this branch was never pushed
     dirty: dirty.code === 0 ? dirty.stdout.split("\n").filter(Boolean).length : 0,
   };
 }
