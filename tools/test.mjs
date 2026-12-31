@@ -233,12 +233,18 @@ assert.deepEqual(news(repo(4, 0), repo(9, 0, "other")), {}); assert.deepEqual(ne
 }
 for (let slot = 0; slot < 10; slot++) for (const kind of ["dragon", "bear", "tiger", "fox"]) for (const wide of [250, 1500]) {
   const show = new Show(), land = shape(Object.fromEntries(Array.from({ length: 10 }, (_, i) => [i, i])), 1), tile = land.tiles[Math.floor(slot / 5)], c = place(slot, land.cols), at = { x: c.x + 20, y: c.y + 10 };
-  const act = show.perform({ key: "k", kind, home: "s", at, size: 50, town: { ...c, d: 270 }, view: { x: c.x, y: c.y, w: wide, h: wide * 0.8 }, road: { tile, terrain: tile.terrain, clearing: slot % 5 } }, 0);
+  const act = show.perform({ key: "k", kind, home: "s", at, size: 50, town: { ...c, d: 270 }, wide, road: { tile, terrain: tile.terrain, clearing: slot % 5 } }, 0);
   const last = act.legs.at(-1), all = act.legs.reduce((s, l) => s + l.dur, 0), names = new Set(act.legs.map((l) => l.name));
   assert.ok(Math.hypot(last.x - at.x, last.y - at.y) < 1 && last.h === 0, `${kind} is not back home`);
   assert.ok(all > 3000 && all < 32000, `${kind} takes ${all}`);
   assert.ok(act.legs.every((l) => [l.x, l.y, l.h, l.dur].every(Number.isFinite) && l.dur > 100));
-  if (kind === "dragon") assert.ok(names.has("dragon-fire") && names.has("dragon-up") && names.has("dragon-fly"));
+  if (kind === "dragon") { // round its own settlement, fire once and outward
+    const fire = act.legs.filter((l) => l.fire);
+    assert.ok(names.has("dragon-fire") && names.has("dragon-up") && names.has("dragon-fly"));
+    assert.ok(act.legs.every((l) => Math.hypot(l.x - c.x, l.y - c.y) <= Math.max(270, wide)), "dragon strays from its settlement");
+    assert.ok(fire.length === 1 && (fire[0].x - c.x) * (fire[0].left ? -1 : 1) > 0, "flame points at the houses");
+    assert.ok(all >= 11000 && all <= 16000, `dragon takes ${all}`);
+  }
   for (const n of names) for (const t of ["day", "night"]) for (const s of ["", "r"]) for (const k of FRAMES[n]) assert.ok(existsSync(`mods/age-of-agents/art/v2/${t}/${n}-${s}${k}.webp`), `${n}-${s}${k}`);
   let now = 0, steps = 0;
   while (show.acts.length || show.sparks.length) { assert.ok(steps++ < 400, "never ends"); show.tick(now); for (const s of show.sparks) if (now >= s.at) s.seen ??= now; now = Math.max(now + 10, Math.min(show.next, now + 5000)); }

@@ -35,7 +35,7 @@ export class Show {
     return out;
   }
 
-  // o: { key, kind, home, at: {x, y}, size, town: {x, y, d}, view: {x, y, w, h}, road: { tile, terrain, clearing } }
+  // o: { key, kind, home, at: {x, y}, size, town: {x, y, d}, road: { tile, terrain, clearing } }
   perform(o, now) {
     if (this.acts.some((a) => a.key === o.key)) return null;
     const legs = this[o.kind]?.(o) ?? this.fox(o);
@@ -48,29 +48,28 @@ export class Show {
 
   stay(p, name, dur, more = {}) { return { x: p.x, y: p.y, h: p.h ?? 0, name, dur, ...more }; }
 
-  // Up it goes, round the land in view, a jet of fire on the way, and home.
-  dragon({ at, size, view, wide = size * 1.65 }) {
-    const rx = Math.max(view.w * 0.14, Math.min(view.w * 0.38, view.w / 2 - wide * 0.42)), ry = Math.max(size, view.h * 0.27), c = { x: view.x, y: view.y + size * 0.5 }, high = size * 1.5, n = 14;
-    const start = Math.atan2((at.y - c.y) / ry, (at.x - c.x) / rx), turn = this.random() < 0.5 ? 1 : -1, legs = [this.stay(at, "dragon-roar", 2100, { roar: true, act: "roar" })];
+  // Up it goes, once round its own settlement, a jet of fire over the land, and home.
+  dragon({ at, size, town, wide = size * 1.65 }) {
+    const rx = Math.max(town.d * 0.62, wide * 0.5), ry = rx * 0.68, c = { x: town.x, y: town.y + town.d * 0.04 }, high = size * 0.8, n = 14, hover = 8;
+    // It breathes fire at the lower left facing left, or the lower right facing right: away from the houses.
+    const turn = this.random() < 0.5 ? 1 : -1, start = Math.PI * (turn > 0 ? 0.75 : 0.25) - turn * (hover / n) * 2 * Math.PI, path = [];
     let was = at, left = true;
     const fly = (p, h, slow = 1) => {
       const dx = p.x - was.x, dy = p.y - was.y, far = Math.hypot(dx, dy * 1.3);
       if (Math.abs(dx) > far * 0.12) left = dx < 0;
-      const speed = Math.max(rx, ry) * 0.62; // the wider the view, the faster, so it always takes about as long
-      legs.push({ x: p.x, y: p.y, h, name: dy < -far * 0.16 ? "dragon-up" : "dragon-fly", act: "fly", left, dur: Math.max(380, (far / speed) * 1000 * slow) });
+      path.push({ x: p.x, y: p.y, h, name: dy < -far * 0.16 ? "dragon-up" : "dragon-fly", act: "fly", left, far: far * slow });
       was = p;
     };
     for (let k = 0; k <= n; k++) {
-      const t = start + turn * (k / n) * 2 * Math.PI, p = { x: c.x + Math.cos(t) * rx, y: c.y + Math.sin(t) * ry };
-      fly(p, high * Math.min(1, (k + 1) / 3, (n - k + 1.5) / 3), k === 0 ? 1.4 : 1);
+      const t = start + turn * (k / n) * 2 * Math.PI;
+      fly({ x: c.x + Math.cos(t) * rx, y: c.y + Math.sin(t) * ry }, high * Math.min(1, (k + 1) / 3, (n - k + 1.5) / 3), k === 0 ? 1.4 : 1);
     }
-    // Fire where it heads down and across, in the later half of the round.
-    let best = 5;
-    for (let k = 5; k < n - 1; k++) { const l = legs[k + 1], m = legs[k]; if (l.y >= m.y - 2 && Math.abs(l.x - m.x) > Math.abs(legs[best + 1].x - legs[best].x) * 0.8) best = k; }
-    const hot = legs[best + 1];
-    legs.splice(best + 2, 0, { ...hot, x: hot.x + (hot.left ? -1 : 1) * size * 0.18, y: hot.y + size * 0.06, name: "dragon-fire", act: "fire", dur: 2700, fire: true });
     fly(at, 0, 1.5);
-    return legs;
+    // However big the loop, it is flown in the same time.
+    const all = path.reduce((s, l) => s + l.far, 0), legs = path.map(({ far, ...l }) => ({ ...l, dur: Math.max(300, (far / all) * 8800) }));
+    const hot = legs[hover];
+    legs.splice(hover + 1, 0, { ...hot, x: hot.x + (turn > 0 ? -1 : 1) * size * 0.18, y: hot.y + size * 0.06, name: "dragon-fire", act: "fire", left: turn > 0, dur: 2700, fire: true });
+    return [this.stay(at, "dragon-roar", 2100, { roar: true, act: "roar" }), ...legs];
   }
 
   bear({ at }) { return [this.stay(at, "bear-roar", 2300, { roar: true, act: "roar", left: true }), this.stay(at, "bear-roar", 2300, { roar: true, act: "roar", left: true })]; }

@@ -110,8 +110,7 @@ export default class AgeOfAgents extends View {
     if (!p || !this.stages[p.home] || this.set.art !== "v2") return;
     const now = Date.now(), at = this.at(p.home), d = p.want.d, q = this.town.position(p, now), slot = this.slots[p.home], z = this.cam.s;
     const tile = this.land.tiles[Math.floor(slot / 5)];
-    this.show.perform({ key, kind: p.want.kind, home: p.home, at: { x: at.x + (q.x - 0.5) * d, y: at.y + (q.y - 0.5) * d }, size: p.want.size * 1.3, wide: Math.max(p.want.size * 1.3, this.least("dragon") / z) * 1.65, town: { ...at, d },
-      view: { x: this.cam.x, y: this.cam.y, w: this.size.width / z, h: this.size.height / z }, road: { tile, terrain: tile.terrain, clearing: slot % 5 } }, now);
+    this.show.perform({ key, kind: p.want.kind, home: p.home, at: { x: at.x + (q.x - 0.5) * d, y: at.y + (q.y - 0.5) * d }, size: p.want.size * 1.3, wide: Math.max(p.want.size * 1.3, this.least("dragon") / z) * 1.65, town: { ...at, d }, road: { tile, terrain: tile.terrain, clearing: slot % 5 } }, now);
   }
 
   // Pixels nobody on a show is drawn smaller than: to be seen from afar.
@@ -951,12 +950,12 @@ export default class AgeOfAgents extends View {
     }
     if (!this.gliding) for (const s of byDepth) if (near.has(s.id)) this.storm(world, s);
     if (!this.gliding) for (const f of this.show.sparks) if (f.kind !== "flash") this.spark(world, f, now);
-    for (const a of acts) if (a.kind !== "ship") this.performer(world, a, now);
     for (const c of this.clouds(land)) {
       if (Math.abs(c.x - this.cam.x) * z > W / 2 + c.w * z || Math.abs(c.y - this.cam.y) * z > H / 2 + c.w * z) continue;
       const bank = this.prop(`cloud-${c.id}`, c.x - c.w / 2, c.y - c.h / 2, c.w, c.h, this.lit(`cloud-${c.art}`));
       world.child(bank);
     }
+    for (const a of acts) if (a.kind !== "ship") this.performer(world, a, now); // over the fog: a town at the edge of the realm is circled in full view
     if (!this.gliding) for (const s of byDepth) if (this.set.labels === "always" || this.hover === s.id) world.child(this.label(s, s.active));
     if (!this.gliding) for (const s of byDepth) if (near.has(s.id)) { const b = this.badge(s); if (b) world.child(b); }
     const sea = Math.max(W, H);
