@@ -459,6 +459,9 @@ export default class AgeOfAgents extends View {
   tall() { return SIZE[this.set.art].person * this.set.persons / 100; }
   beast(kind) { return SIZE[this.set.art].beast(kind) * this.set.animals / 100; }
 
+  // Native loops of a position ignore the app's zoom, unlike everything else.
+  span(from, to, period) { const k = settings().zoom ?? 1; return { from: from * k, to: to * k, period }; }
+
   // `lit`: outlined. `fire`: { side, glow, move } when a fire shines on it.
   puppet(id, name, act, left, frozen, frame, px, lit, only, fire) {
     const side = left ? "" : "r", real = px * (settings().zoom ?? 1);
@@ -492,7 +495,7 @@ export default class AgeOfAgents extends View {
     if (!this.set.notes || this.set.motion !== "full") return [];
     const h = hash(id), size = clamp(px * 0.3, 8, 22);
     return ["♪", "♫"].map((note, i) => div().id(`${id}-note${i}`).absolute().left(px * (i ? 0.66 : 0.2)).top(-px * 0.1).text_size(size).text_color(i ? "#f0c66e" : "#e8dcc0")
-      .loop("top", { from: px * 0.12, to: -px * 0.32, period: 2300 + (h % 5) * 170 + i * 640 }).loop("opacity", { from: 1.3, to: -0.3, period: 2300 + (h % 5) * 170 + i * 640 }).child(note));
+      .loop("top", this.span(px * 0.12, -px * 0.32, 2300 + (h % 5) * 170 + i * 640)).loop("opacity", { from: 1.3, to: -0.3, period: 2300 + (h % 5) * 170 + i * 640 }).child(note));
   }
 
   // Clicking a building out in the world. People are left in peace.
@@ -679,7 +682,7 @@ export default class AgeOfAgents extends View {
     if (heavy) world.child(div().id(`shower-${s.id}`).absolute().left(X + wide * 0.2).top(Y + high * 0.62).w(wide * 0.6).h(d * 0.34).overflow_hidden().opacity(0.8)
       .child(div().absolute().left(0).top(0).size(Math.max(wide * 0.6, d * 0.34)).child(flipbook(`shower-${s.id}-rain`, [0, 1, 2, 3].map((k) => `${ART}v2/sky/rain-${k}.webp`), 520))));
     const cloud = div().id(`storm-${s.id}-${this.epoch}`).absolute().left(X).top(Y).w(wide).h(high).opacity(this.hover === s.id ? 0.35 : 0.88).child(image(`${ART}v2/night/cloud-${h % 4}.webp`).id(`storm-img-${s.id}`).size_full());
-    world.child(this.set.motion === "full" ? cloud.loop("left", { from: X - wide * 0.05, to: X + wide * 0.05, period: 9000 + (h % 5) * 1100 }) : cloud);
+    world.child(this.set.motion === "full" ? cloud.loop("left", this.span(X - wide * 0.05, X + wide * 0.05, 9000 + (h % 5) * 1100)) : cloud);
   }
 
   // Somebody out on a show, or a ship: one straight leg at a time.
@@ -729,7 +732,7 @@ export default class AgeOfAgents extends View {
       for (let m = n - rows; m <= n; m++) for (let c = 0; c < cols; c++) out.push(div().id(`snow-${look}-${m}-${c}-${s}`).absolute().left(c * s).top((n - m - 1) * s).size(s + 1).transition("top", move).child(image(`${ART}v2/sky/snow-${look}.webp`).id(`flakes-${look}-${m}-${c}`).size_full()));
     }
     if (kind === "rain") { const s = Math.max(W, H); out.push(div().id("rain").absolute().left(0).top(0).size(s).opacity(0.75).child(flipbook("rain-fall", [0, 1, 2, 3].map((k) => `${ART}v2/sky/rain-${k}.webp`), 460))); }
-    if (kind === "mist" || kind === "rain") for (let i = 0; i < 2; i++) { const w = Math.max(W, 500) * 1.5; out.push(div().id(`mist-${i}`).absolute().top(H * (i ? 0.48 : 0.02)).w(w).h(w * 0.5).opacity(0.62).loop("left", { from: -w * (i ? 0.05 : 0.4), to: -w * (i ? 0.4 : 0.05) + W * 0.1, period: 64000 + i * 17000 }).child(image(`${ART}v2/sky/mist.webp`).id(`mist-img-${i}`).size_full())); }
+    if (kind === "mist" || kind === "rain") for (let i = 0; i < 2; i++) { const w = Math.max(W, 500) * 1.5; out.push(div().id(`mist-${i}`).absolute().top(H * (i ? 0.48 : 0.02)).w(w).h(w * 0.5).opacity(0.62).loop("left", this.span(-w * (i ? 0.05 : 0.4), -w * (i ? 0.4 : 0.05) + W * 0.1, 64000 + i * 17000)).child(image(`${ART}v2/sky/mist.webp`).id(`mist-img-${i}`).size_full())); }
     for (const f of this.show.sparks) if (f.kind === "flash" && Date.now() >= f.at) { f.seen ??= Date.now(); out.push(div().id(`flash-${f.id}`).absolute().inset_0().bg("#dfe8ff").opacity(f.open ? 0 : 0.5).transition("opacity", { duration: FLASH - 60, easing: "ease-out" })); }
     return out;
   }
@@ -760,7 +763,7 @@ export default class AgeOfAgents extends View {
       if (art.water && close) for (let i = 0; i < 6; i++) {
         const [x, y, size] = art.water, px = Math.max(1.5, d * z * 0.004);
         world.child(div().id(`drop-${s.id}-${art.img}-${i}-${this.epoch}`).absolute().left(X(x + (i - 2.5) * size * 0.16)).size(px).rounded(px).bg("#cfe6f5")
-          .loop("top", { from: Y(y - size * (0.55 - Math.abs(i - 2.5) * 0.1)), to: Y(y + size * 0.25), period: 700 + i * 90 }).loop("opacity", { from: 0.9, to: 0.2, period: 700 + i * 90 }));
+          .loop("top", this.span(Y(y - size * (0.55 - Math.abs(i - 2.5) * 0.1)), Y(y + size * 0.25), 700 + i * 90)).loop("opacity", { from: 0.9, to: 0.2, period: 700 + i * 90 }));
       }
     }
   }
