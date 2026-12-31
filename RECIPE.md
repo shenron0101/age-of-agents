@@ -37,12 +37,13 @@ day. Around it is a full keyboard-driven window: tabs on top, terminals in the m
 
 - `layouts/Age-of-Agents.json`: a row of `sidebar` (column: `aoa-sidebar-top`; the stack `sidebar-body` with `world` and `agents`;
   `aoa-footer`) and `work` (column: `aoa-command-bar`; a row of the tab block `main`, with `aoa-ws-pane` as hover header, and the
-  column `panel` with the stack `panel-body`: `aoa-ws-files`, `aoa-ws-changes`, `aoa-ws-graph`). Theme `themes/age-of-agents.json`.
+  column `panel` with the stack `panel-body`: `aoa-ws-files`, `aoa-ws-changes`, `aoa-ws-graph`, `aoa-system`). Theme `themes/age-of-agents.json`.
 - `mods/age-of-agents`: the map. `main.js` draws; `world.js` places settlements; `roads.js` and `towns.js` hold the traced roads,
   rivers, paths and buildings; `growth.js` reads Git; `social.js` and `talk.js` run town life; `wild.js` the roads and rivers;
   `daytime.js` light, season and weather; `show.js` the big moments; `settings.js` and `panel.js` the settings; `jokes.js` the optional jokes; `art/` the pictures.
-- `mods/aoa-*`: the window, a modified copy of [Workspace](https://github.com/tahadx/workspace) (MIT), see `NOTICE.md`.
-- Runs `git`, `hc read` and `hc machine`, and `python3` for OpenCode session titles. Reads the network only with jokes switched on.
+- `mods/aoa-system`: the System panel. `sys.js` parses the readings, `main.js` draws; `tools/neon.py` renders its pictures.
+- The other `mods/aoa-*`: the window, a modified copy of [Workspace](https://github.com/tahadx/workspace) (MIT), see `NOTICE.md`.
+- Runs `git`, `hc read` and `hc machine`, for the System panel `cat`, `ps`, `sleep` and `nvidia-smi`, and `python3` for OpenCode session titles. Reads the network only with jokes switched on.
 - Art: AI-made paintings and sprite sheets in `art-src/`, cut, lit for day and night and graded by `tools/art.py`.
 
 ## Watch out

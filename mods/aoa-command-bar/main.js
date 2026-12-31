@@ -553,6 +553,7 @@ const PANELS = [
   ["files", "Files", "mods/files/file.svg"],
   ["changes", "Changes", "mods/changes/changes.svg"],
   ["graph", "Git graph", "mods/aoa-icons/graph.svg"],
+  ["system", "System", "mods/aoa-system/speedometer.svg"],
 ];
 const PANEL_IDS = PANELS.map(([id]) => id);
 function panelKey(id) {

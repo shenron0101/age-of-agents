@@ -363,6 +363,13 @@
                       "content": {
                         "mod": "aoa-ws-graph"
                       }
+                    },
+                    {
+                      "id": "system",
+                      "type": "block",
+                      "content": {
+                        "mod": "aoa-system"
+                      }
                     }
                   ],
                   "active": "files"

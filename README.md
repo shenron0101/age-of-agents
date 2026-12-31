@@ -19,6 +19,9 @@ coding agents are the creatures that live there.
   mist and lightning come and go.
 - **Cinematic tour.** In the full window, left alone for two minutes, the camera wanders from town to town.
 - **A full window around it:** search over spaces, worktrees and agents, tabs, and panels for files, changes and a Git graph.
+- **A System panel in neon.** The speedometer icon shows this computer's CPU and every core, memory with its three largest
+  processes, swap, and NVIDIA GPU use and memory. Its **⚙** sets each part to Auto, On or Off; Auto leaves out what your computer
+  cannot read (CPU and memory need Linux). It only reads, and only while it is on screen.
 
 It is built on [Workspace](https://github.com/tahadx/workspace) by Taha Sadough. Everything around the map is a modified copy
 of that layout; [NOTICE.md](NOTICE.md) says what changed.
