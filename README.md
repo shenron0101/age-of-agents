@@ -12,7 +12,7 @@ coding agents are the creatures that live there.
 - **Creatures are agents.** Claude is a red dragon, Pi a polar bear, Codex a blue tiger, anything else a fox. They work at an
   anvil, sleep when idle, and rear up when they need you or have finished.
 - **Townsfolk** live their own lives: they work, chat, tell stories, and by night drink, dance and sing.
-- **Big moments.** An agent that finishes at least ten seconds of work celebrates: the dragon circles the realm and breathes
+- **Big moments.** An agent that finishes at least ten seconds of work celebrates: the dragon circles its settlement and breathes
   fire, the bear roars, the tiger leaps round the walls, the fox runs to the tavern with the news. A commit lights fireworks, a
   push sends a ship downriver, a beacon burns while an agent needs you, and a settlement that grows is raised before your eyes.
 - **Day, night, seasons and weather.** The light follows your clock, snow lies from December to February, and rain, snowfall,
