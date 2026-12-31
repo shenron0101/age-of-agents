@@ -1,0 +1,295 @@
+// Native Omarchy context menu (personal clone of Herdr's menu). Opened as a popup with
+// props { tab: "pane" | "tab" | "space" | "global", target }.
+// ↑/↓ move, Enter runs, Esc closes. An item is [label, command, args];
+// a command "worktree" opens the worktree dialog instead.
+
+import { View, div, svg } from "gpui-kit";
+import { v_flex, h_flex } from "gpui-base";
+import { run, props, closeOverlay, openOverlay, theme as herdrTheme, keys as herdrKeys, window as herdrWindow, terminals as herdrTerminals, spaces as herdrSpaces, panes as herdrPanes, exec } from "herdr";
+import { native, radius } from "./native.js";
+
+let _paintDepth = 0;
+const _paintBox = new Map();
+let _paintAt = 0;
+function beginPaint() {
+  if (Date.now() - _paintAt > 1000) _paintDepth = 0; // the last draw was cut off
+  if (_paintDepth === 0) { _paintBox.clear(); _paintAt = Date.now(); }
+  _paintDepth++;
+}
+function endPaint() { _paintDepth = Math.max(0, _paintDepth - 1); if (_paintDepth === 0) _paintBox.clear(); }
+function cached(key, read) {
+  if (_paintDepth === 0) return read();
+  if (_paintBox.has(key)) return _paintBox.get(key);
+  const value = read();
+  _paintBox.set(key, value);
+  return value;
+}
+const theme = () => cached("theme", herdrTheme);
+const keys = () => cached("keys", herdrKeys);
+const window = () => cached("window", herdrWindow);
+const terminals = () => cached("terminals", herdrTerminals);
+const spaces = () => cached("spaces", herdrSpaces);
+const panes = () => cached("panes", herdrPanes);
+
+// Where a space is now: its first terminal's live folder, else where it was made.
+function place(s) {
+  const tabs = new Set((s.tabs ?? []).map((c) => c.id));
+  return panes().find((p) => tabs.has(p.tab) && p.cwd)?.cwd || s.folder;
+}
+
+// A space's checkout: "main" (a repo's own), "linked" (a worktree), or null.
+async function checkout(folder, on) {
+  const top = await exec("git", ["rev-parse", "--show-toplevel"], { cwd: folder, on });
+  const common = await exec("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: folder, on });
+  if (top.code !== 0 || common.code !== 0) return null;
+  return common.stdout.trim() === `${top.stdout.trim()}/.git` ? "main" : "linked";
+}
+
+function items(p, git) {
+  p = p ?? {};
+  const tg = p.target ?? {};
+  switch (p.tab) {
+    case "pane": {
+      // A kept sub-agent can go back under its parent, still running.
+      const all = terminals();
+      const term = all.find((t) => t.address === tg.terminal);
+      const parent = term?.parent && all.find((t) => t.address === term.parent);
+      // Once they go to the program, Shift+right-click still opens this menu.
+      const toProgram = term?.labels?.["herdr.right-click"] === "program";
+      // A terminal shown outside a tab (a layout terminal block, a window) has
+      // no pane to split, zoom or close: its pane is the block's id.
+      const inTab = panes().some((pane) => pane.pane === tg.pane);
+      return [
+        ...(inTab
+          ? [
+              ["Rename", "pane.rename", { pane: tg.pane }],
+              ["Split right", "pane.split", { direction: "right", pane: tg.pane }],
+              ["Split down", "pane.split", { direction: "down", pane: tg.pane }],
+              ["Zoom", "pane.zoom", { pane: tg.pane }],
+            ]
+          : []),
+        ...(term
+          ? [
+              toProgram
+                ? ["Use Herdr right-click menu", "terminal.right_click", { terminal: term.address, to: "menu" }]
+                : ["Send right-clicks to pane", "terminal.right_click", { terminal: term.address, to: "program" }],
+            ]
+          : []),
+        ...(parent ? [[`Send back to ${parent.name || parent.address}`, "terminal.park", { terminal: term.address }]] : []),
+        ...(inTab ? [["Close pane", "pane.close", { pane: tg.pane }]] : []),
+      ];
+    }
+    case "tab":
+      return [
+        ["Rename", "tab.rename", { id: tg.id }],
+        ["New tab", "tab.new", { space: tg.space }],
+        ["Close", "tab.close", { id: tg.id }],
+      ];
+    case "space":
+      return [
+        ["Rename", "space.rename", { id: tg.id }],
+        ...(git ? [["New worktree", "worktree", { space: tg.id, action: "new" }], ["Open worktree", "worktree", { space: tg.id, action: "open" }]] : []),
+        ...(git === "linked" ? [["Remove worktree", "worktree", { space: tg.id, action: "remove" }]] : []),
+        ["Close", "space.close", { id: tg.id }],
+      ];
+    default:
+      return [
+        ["New space", "space.new", {}],
+        ["Keybinds", "aoa-command-bar.open_keys", {}],
+        ["Theme: graphite", "app.theme", { name: "graphite" }],
+        ["Theme: ink", "app.theme", { name: "ink" }],
+        ["Theme: moss", "app.theme", { name: "moss" }],
+        ["Theme: atom one dark", "app.theme", { name: "atom-one-dark" }],
+      ];
+  }
+}
+
+function menuIcon(command, args) {
+  if (command === "aoa-command-bar.open_keys" || command === "app.help") return "mods/aoa-icons/keyboard.svg";
+  const name = command.endsWith(".close") ? "x" : command.endsWith(".rename") ? "square-pen" : command.endsWith(".new") ? "plus" : command === "worktree" ? "git-branch" : command === "app.theme" ? "settings" : command === "pane.split" ? (args?.direction === "down" ? "panel-bottom" : "panel-right") : command === "pane.zoom" ? "square" : "terminal";
+  return `mods/workspace-chrome/${name}.svg`;
+}
+
+function formatShortcut(keys, mac) {
+  const labels = mac
+    ? { control: "⌃", alt: "⌥", shift: "⇧", platform: "⌘", function: "Fn" }
+    : { control: "Ctrl", alt: "Alt", shift: "⇧", platform: "Super", function: "Fn" };
+  const modifier = new Map([
+    ["ctrl", "control"], ["alt", "alt"], ["shift", "shift"], ["fn", "function"],
+    ["cmd", "platform"], ["super", "platform"], ["win", "platform"],
+    ["secondary", mac ? "platform" : "control"],
+  ]);
+  const keyLabels = new Map([...Object.entries(labels), ["escape", "Esc"], ["pageup", "Page Up"], ["pagedown", "Page Down"]]);
+  const lowerAscii = text => text.replace(/[A-Z]/g, letter => letter.toLowerCase());
+
+  return (keys ?? "").split(/\p{White_Space}+/u).filter(Boolean).map(stroke => {
+    const parts = stroke.split("-");
+    const held = new Set();
+    let key;
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i];
+      const lower = lowerAscii(part);
+      const mod = modifier.get(lower);
+      if (mod) {
+        held.add(mod);
+      } else if (i === parts.length - 1) {
+        if (/^[A-Z]$/.test(part)) held.add("shift");
+        key = lower;
+      } else if (parts[i + 1] === "" && stroke.endsWith("-")) {
+        key = "-";
+        break;
+      } else if (parts[i + 1].length > 1 && parts[i + 1].startsWith(">")) {
+        key = part;
+        i++;
+      } else {
+        return stroke;
+      }
+    }
+    // A modifier-only stroke presses the first held key in GPUI's priority order.
+    if (key === undefined) {
+      key = ["shift", "control", "alt", "platform", "function"].find(mod => held.has(mod));
+      if (key === undefined) return stroke;
+      held.delete(key);
+    }
+    const first = [...key][0] ?? "";
+    const label = keyLabels.get(key) ?? first.toUpperCase() + key.slice(first.length);
+    return [...Object.keys(labels).filter(mod => held.has(mod)).map(mod => labels[mod]), label].join(mac ? "" : " ");
+  }).join(", ");
+}
+
+// The key bound to a command, for the hint on the right. A layout binding
+// (Ctrl+Shift+N for New space, Ctrl+Shift+O for Split right) is the key this
+// layout actually answers to; the global map still covers everything the
+// layout does not override.
+function shortcut(name, args) {
+  const value = args && Object.values(args)[0];
+  const aliases = {
+    "pane.split": value ? [`aoa-command-bar.split_${value}`] : [],
+    "pane.close": ["aoa-command-bar.close_pane"],
+    "tab.close": ["aoa-command-bar.close_tab"],
+    "space.new": ["aoa-command-bar.new_space"],
+    "space.close": ["aoa-command-bar.close_space"],
+    "aoa-command-bar.open_keys": ["app.help"],
+    worktree: args?.action ? [`aoa-command-bar.worktree_${args.action}`] : [],
+  }[name] ?? [];
+  const wanted = [name, ...(value !== undefined ? [`${name}:${value}`] : []), ...aliases];
+  const effective = new Map();
+  for (const b of keys()) if (b.section === "global") effective.set(b.keys, { ...b });
+  for (const b of keys()) if (b.section === "layout:Age-of-Agents") effective.set(b.keys, { ...b });
+  const fewest = (a, b) => a.keys.split("-").length - b.keys.split("-").length;
+  const ctrlFirst = (a, b) => (/(^|-)ctrl(-|$)/.test(a.keys) ? 0 : 1) - (/(^|-)ctrl(-|$)/.test(b.keys) ? 0 : 1);
+  const hit = [...effective.values()]
+    .filter((b) => wanted.includes(b.action))
+    .sort((a, b) =>
+      (b.section === "layout:Age-of-Agents") - (a.section === "layout:Age-of-Agents") ||
+      fewest(a, b) || ctrlFirst(a, b))[0];
+  return formatShortcut(hit?.keys, window()?.platform === "macos");
+}
+
+export default class Menu extends View {
+  init(_props, cx) {
+    this.at = 0;
+    this.git = null;
+    this.handle = cx.focus_handle();
+    this.handle.focus();
+    const p = props();
+    const space = p?.tab === "space" && spaces().find((s) => s.id === p.target?.id);
+    const folder = space && place(space);
+    if (folder)
+      cx.spawn(async (cx) => {
+        this.git = await checkout(folder, space.machine).catch(() => null);
+        cx.notify();
+      });
+  }
+
+  choose(i, cx) {
+    const it = items(props(), this.git)[i];
+    if (!it) return;
+    const p = props();
+    const tg = p?.target ?? {};
+    closeOverlay(p?.overlay);
+    if (it[1] === "worktree") openOverlay({ mod: "aoa-workspace-worktree", kind: "dialog", frame: "none", ...(it[2].action === "open" ? { width: 560, height: 480 } : { width: 440, height: 260 }), props: it[2] });
+    else if (it[1] === "tab.rename") {
+      const tab = spaces().flatMap((s) => s.tabs).find((t) => t.id === tg.id);
+      openOverlay({ mod: "aoa-workspace-prompt", kind: "dialog", width: 380, frame: "none", props: {
+        title: "Rename tab", value: tab?.named ? tab.name : "", command: { name: "tab.rename", args: it[2] },
+      } });
+    } else if (it[1] === "space.rename") {
+      const space = spaces().find((s) => s.id === tg.id);
+      openOverlay({ mod: "aoa-workspace-prompt", kind: "dialog", width: 380, frame: "none", props: {
+        title: "Rename space", value: space?.named ? space.name : "", command: { name: "space.rename", args: it[2] },
+      } });
+    } else if (it[1] === "pane.rename") {
+      const pane = panes().find((x) => x.pane === tg.pane);
+      openOverlay({ mod: "aoa-workspace-prompt", kind: "dialog", width: 380, frame: "none", props: {
+        title: "Rename pane", value: pane?.name ?? "", command: { name: "pane.rename", args: it[2] },
+      } });
+    } else if (it[1] === "space.close") {
+      const space = spaces().find((s) => s.id === tg.id);
+      openOverlay({ mod: "aoa-workspace-confirm", kind: "dialog", width: 460, height: 190, frame: "none", props: {
+        title: "Close space?",
+        detail: `“${space?.name ?? "This space"}” and its terminals will end.`,
+        command: { name: "space.close", args: { ...it[2], confirmed: true } },
+      } });
+    } else if (it[1] === "tab.close") {
+      const tab = spaces().flatMap((s) => s.tabs).find((t) => t.id === tg.id);
+      openOverlay({ mod: "aoa-workspace-confirm", kind: "dialog", width: 460, height: 190, frame: "none", props: {
+        title: "Close tab?",
+        detail: `“${tab?.named ? tab.name : "This tab"}” and its terminals will end.`,
+        command: { name: "tab.close", args: { ...it[2], confirmed: true } },
+      } });
+    } else run(it[1], it[2]);
+  }
+
+  render(cx) {
+    beginPaint();
+    try {
+      return this.paint(cx);
+    } finally {
+      endPaint();
+    }
+  }
+
+  paint(cx) {
+    const t = native(theme());
+    const list = items(props(), this.git);
+    return v_flex()
+      .id("menu")
+      .track_focus(this.handle)
+      .w_full()
+      .min_h(0)
+      .p(5)
+      .bg(t.popover)
+      .border(1).border_color(t.border).rounded(radius()).overflow_hidden()
+      .text_size(12.8)
+      .on_key_down((e, cx) => {
+        if (e.key === "down") this.at = (this.at + 1) % list.length;
+        else if (e.key === "up") this.at = (this.at + list.length - 1) % list.length;
+        else if (e.key === "enter") this.choose(this.at, cx);
+        else if (e.key === "escape") closeOverlay(props().overlay);
+        else return;
+        cx.notify();
+      })
+      .children(
+        list.map((it, i) =>
+          v_flex()
+            .when(i > 0 && (it[1].endsWith(".close") || it[1] === "app.help" || (it[1] === "app.theme" && list[i - 1][1] !== "app.theme")), el => el.child(div().mx(7).my(4).h(1).bg(t.border)))
+            .child(h_flex()
+            .id(`mi-${i}`)
+            .h(31)
+            .px(8)
+            .gap(9)
+            .rounded(radius())
+            .items_center()
+            .justify_between()
+            .text_color(i === this.at ? t.foreground : t.muted)
+            .when(i === this.at, (el) => el.bg(t.selected))
+            .hover((s) => s.bg(t.hover).text_color(t.foreground))
+            .on_click((_e, cx) => this.choose(i, cx))
+            .child(svg(menuIcon(it[1], it[2])).size(14).flex_none().text_color(t.muted))
+            .child(div().flex_1().child(it[0]))
+            .child(div().text_size(11).text_color(t.dim).child(shortcut(it[1], it[2])))),
+        ),
+      );
+  }
+}

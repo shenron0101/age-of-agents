@@ -1,0 +1,421 @@
+{
+  "id": "root",
+  "toast": "aoa-workspace-toast",
+  "cloned_from": {
+    "name": "workspace",
+    "version": "0.1.21"
+  },
+  "options": {
+    "backdrop": {
+      "kind": "choice",
+      "label": "Background",
+      "description": "How solid the terminal background is. The desktop shows through the rest.",
+      "default": "85",
+      "choices": [
+        {
+          "value": "30",
+          "label": "30%"
+        },
+        {
+          "value": "60",
+          "label": "60%"
+        },
+        {
+          "value": "85",
+          "label": "85%"
+        },
+        {
+          "value": "100",
+          "label": "Solid"
+        }
+      ],
+      "set": {
+        "60": {
+          "main": {
+            "background": "#0506086e"
+          },
+          "sidebar": {
+            "background": "#0506089a"
+          },
+          "command-bar": {
+            "background": "#0506089a"
+          },
+          "panel": {
+            "background": "#0506089a"
+          }
+        },
+        "85": {
+          "main": {
+            "background": "#050608c8"
+          },
+          "sidebar": {
+            "background": "#050608d0"
+          },
+          "command-bar": {
+            "background": "#050608d0"
+          },
+          "panel": {
+            "background": "#050608d0"
+          }
+        },
+        "100": {
+          "main": {
+            "background": "#050608"
+          },
+          "sidebar": {
+            "background": "#050608"
+          },
+          "command-bar": {
+            "background": "#050608"
+          },
+          "panel": {
+            "background": "#050608"
+          }
+        }
+      }
+    },
+    "pane_gaps": {
+      "kind": "choice",
+      "label": "Pane gaps",
+      "description": "Space between split panes. Off leaves a 1 px seam.",
+      "default": "4",
+      "choices": [
+        {
+          "value": "off",
+          "label": "Off"
+        },
+        {
+          "value": "4",
+          "label": "4"
+        },
+        {
+          "value": "8",
+          "label": "8"
+        },
+        {
+          "value": "12",
+          "label": "12"
+        }
+      ],
+      "set": {
+        "4": {
+          "main": {
+            "content": {
+              "pane": {
+                "gap": 4
+              }
+            }
+          }
+        },
+        "8": {
+          "main": {
+            "content": {
+              "pane": {
+                "gap": 8
+              }
+            }
+          }
+        },
+        "12": {
+          "main": {
+            "content": {
+              "pane": {
+                "gap": 12
+              }
+            }
+          }
+        },
+        "off": {
+          "main": {
+            "content": {
+              "pane": {
+                "gap": 1
+              }
+            }
+          }
+        }
+      }
+    },
+    "space_marks": {
+      "kind": "choice",
+      "label": "Space marks",
+      "description": "How spaces are marked in the sidebar.",
+      "default": "letter",
+      "choices": [
+        {
+          "value": "color",
+          "label": "Color"
+        },
+        {
+          "value": "letter",
+          "label": "Letter"
+        }
+      ]
+    },
+    "helpers": {
+      "kind": "choice",
+      "label": "Helpers",
+      "description": "How an agent's helpers start in the agents list. Your own folds are kept.",
+      "default": "show",
+      "choices": [
+        {
+          "value": "show",
+          "label": "Show"
+        },
+        {
+          "value": "folded",
+          "label": "Folded"
+        }
+      ]
+    },
+    "growth": {
+      "kind": "choice",
+      "label": "Growth",
+      "description": "What makes a settlement grow. Smart counts a branch's own commits, and the whole history on the default branch.",
+      "default": "smart",
+      "choices": [
+        {
+          "value": "smart",
+          "label": "Smart"
+        },
+        {
+          "value": "total",
+          "label": "Codebase total"
+        },
+        {
+          "value": "branch",
+          "label": "Branch only"
+        },
+        {
+          "value": "month",
+          "label": "Last 30 days"
+        }
+      ]
+    },
+    "time": {
+      "kind": "choice",
+      "label": "Time of day",
+      "description": "Auto follows this computer's clock: day from 07:00 to 19:00, or the hours in the mod's config.json.",
+      "default": "auto",
+      "choices": [
+        {
+          "value": "auto",
+          "label": "Auto"
+        },
+        {
+          "value": "day",
+          "label": "Day"
+        },
+        {
+          "value": "night",
+          "label": "Night"
+        }
+      ]
+    }
+  },
+  "type": "row",
+  "children": [
+    {
+      "id": "sidebar",
+      "type": "column",
+      "children": [
+        {
+          "id": "sidebar-top",
+          "type": "block",
+          "content": {
+            "mod": "aoa-sidebar-top"
+          },
+          "size": {
+            "px": 46
+          },
+          "window_drag": true
+        },
+        {
+          "id": "sidebar-body",
+          "type": "stack",
+          "active": "world",
+          "min": 90,
+          "children": [
+            {
+              "id": "world",
+              "type": "block",
+              "content": {
+                "mod": "age-of-agents"
+              },
+              "min": 90
+            },
+            {
+              "id": "agents",
+              "type": "block",
+              "content": {
+                "mod": "aoa-agents-list",
+                "props": {
+                  "sidebar": true
+                }
+              },
+              "min": 90
+            }
+          ]
+        },
+        {
+          "id": "sidebar-footer",
+          "type": "block",
+          "content": {
+            "mod": "aoa-footer"
+          },
+          "size": {
+            "px": 32
+          },
+          "window_drag": true
+        }
+      ],
+      "size": {
+        "px": 300
+      },
+      "min": 300,
+      "max": 900,
+      "background": "#0506089a",
+      "resizable": false,
+      "window_drag": true
+    },
+    {
+      "id": "work",
+      "type": "column",
+      "children": [
+        {
+          "id": "command-bar",
+          "type": "block",
+          "content": {
+            "mod": "aoa-command-bar"
+          },
+          "size": {
+            "px": 46
+          },
+          "window_drag": true,
+          "background": "#0506089a"
+        },
+        {
+          "id": "work-body",
+          "type": "row",
+          "children": [
+            {
+              "id": "main",
+              "type": "block",
+              "content": {
+                "tab": "active",
+                "pane": {
+                  "header": {
+                    "content": {
+                      "mod": "aoa-ws-pane"
+                    },
+                    "reveal": "hover",
+                    "height": 32,
+                    "position": "top"
+                  },
+                  "border": {
+                    "width": 1,
+                    "color": "#4a5870"
+                  },
+                  "focus": {
+                    "width": 1,
+                    "color": "accent"
+                  },
+                  "focus_lone": false,
+                  "corners": {
+                    "radii": [
+                      0,
+                      0,
+                      0,
+                      0
+                    ],
+                    "outside": "#00000000"
+                  },
+                  "gap": 4,
+                  "lone": true
+                }
+              }
+            },
+            {
+              "id": "panel",
+              "type": "column",
+              "children": [
+                {
+                  "id": "panel-body",
+                  "type": "stack",
+                  "children": [
+                    {
+                      "id": "files",
+                      "type": "block",
+                      "content": {
+                        "mod": "aoa-ws-files"
+                      }
+                    },
+                    {
+                      "id": "changes",
+                      "type": "block",
+                      "content": {
+                        "mod": "aoa-ws-changes"
+                      }
+                    },
+                    {
+                      "id": "graph",
+                      "type": "block",
+                      "content": {
+                        "mod": "aoa-ws-graph"
+                      }
+                    }
+                  ],
+                  "active": "files"
+                }
+              ],
+              "size": {
+                "px": 440
+              },
+              "min": 280,
+              "max": 900,
+              "background": "#0506089a",
+              "hidden": true
+            }
+          ],
+          "padding": [
+            0,
+            0
+          ],
+          "gap": 0
+        }
+      ],
+      "resizable": false
+    }
+  ],
+  "background": "chrome",
+  "theme": "age-of-agents",
+  "terminal_padding": [
+    6,
+    2
+  ],
+  "divider": {
+    "width": 1,
+    "color": "border",
+    "hover": "accent",
+    "active": "accent"
+  },
+  "titlebar": "none",
+  "traffic_lights": [
+    12,
+    16
+  ],
+  "terminal_menu": "aoa-workspace-menu",
+  "title": "Age of Agents",
+  "colors": {
+    "background": "#0506084d",
+    "canvas": "#0506084d",
+    "chrome": "#0506084d"
+  },
+  "font": "JetBrains Mono",
+  "ui_font": "JetBrains Mono",
+  "font_size": 14,
+  "terminal_line_height": 1.05,
+  "terminal_opacity": 0,
+  "resizable": true,
+  "preview": "layouts/Age-of-Agents.png"
+}

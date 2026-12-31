@@ -85,7 +85,7 @@ export function defaults(config = {}, look = {}) {
     rivers: config.rivers !== false, birds: config.birds !== false, birdEvery: 60, flock: 5, travellers: config.travellers !== false, lanterns: true, smoke: true,
     folk: config.max_ambient ?? 14, animals: 100, persons: 100, talk: true, revelry: config.revelry !== false, notes: true,
     tags: true, lastLine: true, badge: true,
-    jokes: true, market: "live", jokeSecs: 8,
+    jokes: config.jokes !== false, market: "live", jokeSecs: 8,
     time: look.time ?? "auto", dayFrom: from, dayTo: to,
     art: "v2", bloom: true, motion: "full", labels: "always",
   };

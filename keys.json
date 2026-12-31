@@ -1,0 +1,26 @@
+{
+  "layout:Age-of-Agents": {
+    "ctrl-?": "aoa-command-bar.open_keys",
+    "ctrl-shift-/": "aoa-command-bar.open_keys",
+    "ctrl-shift-?": "aoa-command-bar.open_keys",
+    "ctrl-shift-p": "aoa-command-bar.open_palette",
+    "ctrl-,": "aoa-command-bar.open_settings",
+    "f2": "aoa-command-bar.rename_tab",
+    "shift-f2": "aoa-command-bar.rename_space",
+    "ctrl-shift-o": "aoa-command-bar.split_right",
+    "ctrl-shift-e": "aoa-command-bar.split_down",
+    "ctrl-shift-x": "aoa-command-bar.close_pane",
+    "ctrl-shift-w": "aoa-command-bar.close_tab",
+    "ctrl-shift-b": "aoa-command-bar.cycle_sidebar",
+    "ctrl-shift-n": "aoa-command-bar.new_space",
+    "ctrl-shift-m": "aoa-command-bar.flip_layout",
+    "ctrl-shift-d": "aoa-command-bar.worktree_new",
+    "ctrl-shift-s": "aoa-command-bar.open_sheet",
+    "ctrl-shift-1": "aoa-command-bar.files",
+    "ctrl-shift-2": "aoa-command-bar.changes",
+    "ctrl-shift-3": "aoa-command-bar.graph",
+    "ctrl-!": "aoa-command-bar.files",
+    "ctrl-@": "aoa-command-bar.changes",
+    "ctrl-#": "aoa-command-bar.graph"
+  }
+}

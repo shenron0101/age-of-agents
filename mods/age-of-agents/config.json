@@ -12,5 +12,6 @@
   "rivers": true,
   "travellers": true,
   "birds": true,
-  "revelry": true
+  "revelry": true,
+  "jokes": false
 }
