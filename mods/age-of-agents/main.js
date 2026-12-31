@@ -406,19 +406,32 @@ export default class AgeOfAgents extends View {
 
   // ---- drawing ----
 
-  // Two staggered rings of cloud banks along the edge of the land.
+  // Banks of cloud along the edge of the land, then darker and larger ones
+  // outwards, as far as the widest view of the realm can see.
   clouds(land) {
-    const key = `${land.cols}x${land.rows}`;
-    if (this.ring?.key === key) return this.ring.list;
+    const far = this.farthest(), mx = Math.max(0, (this.size.width / far - land.w) / 2), my = Math.max(0, (this.size.height / far - land.h) / 2);
+    const key = `${land.cols}x${land.rows}`, full = `${key}:${Math.round(mx)}x${Math.round(my)}`;
+    if (this.ring?.key === full) return this.ring.list;
     const list = [];
-    const along = (length, make) => { const n = Math.ceil(length / 105); for (let i = 0; i <= n; i++) make((i / n) * length, i); };
-    const add = (x, y) => {
-      const h = hash(`${list.length}-${key}`), w = 460 + (h % 160);
-      list.push({ id: list.length, x: x + ((h >> 4) % 60) - 30, y: y + ((h >> 9) % 60) - 30, w, h: w * 0.62, art: h % 4 });
+    const along = (length, step, make) => { const n = Math.ceil(length / step); for (let i = 0; i <= n; i++) make((i / n) * length); };
+    const add = (x, y, size, tier) => {
+      const h = hash(`${list.length}-${key}`), w = size + (h % 160);
+      list.push({ id: list.length, x: x + ((h >> 4) % 60) - 30, y: y + ((h >> 9) % 60) - 30, w, h: w * 0.62, art: tier ? `${h % 4}-${tier}` : `${h % 4}` });
     };
-    along(land.w, (x) => { add(x, -85); add(x, land.h + 85); });
-    along(land.h, (y) => { add(-120, y); add(land.w + 120, y); });
-    return (this.ring = { key, list }).list;
+    const ring = (dx, dy, size, step, tier) => {
+      const seenX = (x) => Math.abs(x - land.w / 2) < land.w / 2 + mx + size / 2, seenY = (y) => Math.abs(y - land.h / 2) < land.h / 2 + my + size * 0.31;
+      along(land.w + 2 * dx, step, (x) => { for (const y of [-dy, land.h + dy]) if (seenX(x - dx) && seenY(y)) add(x - dx, y, size, tier); });
+      along(land.h + 2 * dy, step, (y) => { for (const x of [-dx, land.w + dx]) if (seenX(x) && seenY(y - dy)) add(x, y - dy, size, tier); });
+    };
+    let out = 0, size = 620;
+    for (let tier = 1; out + 120 < Math.max(mx, my); tier++) {
+      out += size * 0.36;
+      ring(120 + out, 85 + out, size, size * 0.5, Math.min(3, tier));
+      size *= 1.25;
+    }
+    list.reverse(); // the darkest lie underneath
+    ring(120, 85, 460, 105, 0);
+    return (this.ring = { key: full, list }).list;
   }
 
   // Herdr cuts off a redraw that takes too long (somewhere past 40 ms) and
@@ -973,7 +986,7 @@ export default class AgeOfAgents extends View {
     const sea = Math.max(W, H);
     for (const [id, leg] of this.trail ?? []) if (leg.seen < this.wild.beat - 2) this.trail.delete(id);
 
-    return div().id("age-of-agents").relative().size_full().overflow_hidden().bg("#12150f")
+    return div().id("age-of-agents").relative().size_full().overflow_hidden().bg("#0b0e14")
       .on_size_change((size, cx) => { this.size = { width: size.width / k, height: size.height / k }; this.cam = null; this.tour = null; this.rescaled(cx); })
       .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); this.touch(cx); this.grab = { x: e.position.x, y: e.position.y, cx: this.cam.x, cy: this.cam.y }; this.dragged = false; })
       .on_mouse_move((e, cx) => { this.touch(cx); this.pointAt({ x: e.local_position.x / k, y: e.local_position.y / k }, cx); })
@@ -994,7 +1007,7 @@ export default class AgeOfAgents extends View {
         this.zoomAt(Math.exp(clamp(e.delta.y, -120, 120) * 0.004), p.x / k, p.y / k); this.rescaled(cx);
       })
       .on_pinch((e, cx) => { const p = e.local_position ?? { x: W * k / 2, y: H * k / 2 }; this.zoomAt(1 + e.delta, p.x / k, p.y / k); this.rescaled(cx); })
-      .child(div().absolute().left((W - sea) / 2).top((H - sea) / 2).size(sea).child(image(this.lit("cloud-sea")).id(`sea-${this.time}`).size_full()))
+      .child(div().absolute().left((W - sea) / 2).top((H - sea) / 2).size(sea).child(image(this.lit("cloud-deep")).id(`sea-${this.time}`).size_full()))
       .child(world)
       .children(this.sky(W, H))
       .children(this.crows(W, H))
