@@ -69,6 +69,7 @@ export default class AgeOfAgents extends View {
         if (c === "far") { this.goFar(); this.glide(cx); }
         if (c === "light") this.flipTime(cx);
         if (c === "settings") this.openSettings();
+        if (c === "hall") { const s = spaces().find((x) => x.active); if (s) this.openHall(s.id); }
         if (c === "joke") this.tell(this.cam, cx);
         if (c === "visit") { const s = spaces().find((x) => x.active); if (s) this.visit(s, cx); }
       }
@@ -305,7 +306,13 @@ export default class AgeOfAgents extends View {
     return false;
   }
 
-  lit(name) { return `${ART}${NEWER.has(name.split("-")[0]) ? "v2/" : ""}${this.time}/${name}.webp`; }
+  // A picture in this light; `px`: how large it will be drawn. The detailed set
+  // has small pictures in two more sizes, which look cleaner than one shrunk a lot.
+  lit(name, px) {
+    const newer = NEWER.has(name.split("-")[0]) || (this.set.art === "v2" && !name.startsWith("foam"));
+    return `${ART}${newer ? "v2/" : ""}${this.time}/${newer ? this.step2(px) : ""}${name}.webp`;
+  }
+  step2(px) { const real = (px ?? 999) * (settings().zoom ?? 1); return real <= 60 ? "t/" : real <= 125 ? "s/" : ""; }
 
   // A picture standing in the world, from its top left corner.
   prop(id, x, y, w, h, path) {
@@ -333,11 +340,11 @@ export default class AgeOfAgents extends View {
   tall() { return SIZE[this.set.art].person * this.set.persons / 100; }
   beast(kind) { return SIZE[this.set.art].beast(kind) * this.set.animals / 100; }
 
-  puppet(id, name, act, left, frozen, frame) {
+  puppet(id, name, act, left, frozen, frame, px) {
     const side = left ? "" : "r", frames = FRAMES[name] ?? [0, 1, 2, 3];
-    const paths = frames.map((k) => this.lit(`${name}-${side}${k}`));
+    const cut = this.set.art === "v2" ? this.step2(px) : "", paths = frames.map((k) => this.lit(`${name}-${side}${k}`, px));
     const calm = this.set.motion === "still" || (this.set.motion === "calm" && !/^(dragon|bear|tiger|fox)-/.test(name));
-    return frozen || calm ? still(frame === undefined ? paths[1] : this.lit(`${name}-${side}${frame}`), `${id}-still${side}${this.time}`) : flipbook(`${id}-${name}${side}${this.time}`, paths, PERIOD[act] ?? PERIOD.walk);
+    return frozen || calm ? still(frame === undefined ? paths[1] : this.lit(`${name}-${side}${frame}`, px), `${id}-still${side}${this.time}${cut}`) : flipbook(`${id}-${name}${side}${this.time}${cut}`, paths, PERIOD[act] ?? PERIOD.walk);
   }
 
   // Two notes bobbing over somebody's head, out of step with each other.
@@ -369,7 +376,7 @@ export default class AgeOfAgents extends View {
       if (on.motion === "full") el.loop("opacity", { from: 0.62, to: 1, period: 900 + (hash(p.id) % 9) * 210 });
       world.child(el);
     }
-    for (const p of posts) if (this.spare()) world.child(this.prop(`lantern-${p.id}`, p.x - 19, p.y - 37, 38, 38, this.lit(night ? "lantern-on" : "lantern-off")));
+    for (const p of posts) if (this.spare()) world.child(this.prop(`lantern-${p.id}`, p.x - 19, p.y - 37, 38, 38, this.lit(night ? "lantern-on" : "lantern-off", 38 * z)));
     for (const t of tiles) for (const [name, [ix, iy]] of Object.entries(ROADS[t.terrain].inns)) {
       const x = t.x + ix, y = t.y + iy, id = `${t.index}${name}`;
       if (!seen(x, y, INN)) continue;
@@ -378,7 +385,7 @@ export default class AgeOfAgents extends View {
       if (night && on.revelry && this.tall() * z > 10 && this.thrift < 2 && this.spare()) for (const r of this.wild.revellers(t, name)) {
         const size = this.tall(), px = size * z;
         world.child(this.jest(div().id(`rev-${r.id}-${this.epoch}`).absolute().left((r.x - size / 2) * z).top((r.y - size * 0.82) * z).size(px), r.x, r.y - size)
-          .child(this.puppet(`rev-${r.id}`, r.act, r.act, r.left)).children(SINGS.has(r.act) && px > 14 ? this.notes(`rev-${r.id}`, px) : []));
+          .child(this.puppet(`rev-${r.id}`, r.act, r.act, r.left, false, undefined, px)).children(SINGS.has(r.act) && px > 14 ? this.notes(`rev-${r.id}`, px) : []));
       }
     }
   }
@@ -388,7 +395,7 @@ export default class AgeOfAgents extends View {
       const [lx, ly] = w.line[w.i], x = w.x + lx, y = w.y + ly, size = this.tall() * (w.kind === "cart" ? 2 : 1);
       if (!seen(x, y, 120) || !this.spare()) continue;
       const inside = w.wait > 0, id = `way-${w.id}`;
-      const el = this.carried(id, x, y, size, 0.85).opacity(inside ? 0 : 1).transition("opacity", { duration: 700, easing: "linear" }).child(this.puppet(id, w.kind, w.kind, w.left));
+      const el = this.carried(id, x, y, size, 0.85).opacity(inside ? 0 : 1).transition("opacity", { duration: 700, easing: "linear" }).child(this.puppet(id, w.kind, w.kind, w.left, false, undefined, size * this.cam.s));
       if (w.kind === "drunk" && size * this.cam.s > 14) el.children(this.notes(id, size * this.cam.s));
       world.child(inside ? el : this.jest(el, x, y - size));
     }
@@ -403,7 +410,7 @@ export default class AgeOfAgents extends View {
     return f.birds.map((b, i) => div().id(`crow-${f.id}-${i}`).absolute().left(x + b.dx * size / 26).top(y + b.dy * size / 26).size(size)
       .transition("left", move).transition("top", move).cursor_pointer()
       .on_click((_e, cx) => { if (this.dragged) return; cx.stop_propagation(); this.tell({ x: this.cam.x, y: this.cam.y }, cx); })
-      .child(this.puppet(`crow-${f.id}-${i}`, "crow", "crow", f.left)));
+      .child(this.puppet(`crow-${f.id}-${i}`, "crow", "crow", f.left, false, undefined, size)));
   }
 
   bubble(W, H) {
@@ -424,7 +431,7 @@ export default class AgeOfAgents extends View {
     return div().id(`town-${s.id}`).absolute().left(at.x * z - d / 2).top(at.y * z - d / 2).w(d).h(d)
       .transition("left", move).transition("top", move).transition("width", move).transition("height", move)
       .child(box(div().absolute().inset_0(), `${from}${this.time}/${art.img}${d > 420 ? "" : "-small"}.webp`))
-      .when(this.stages[s.id].info?.dirty, (el) => el.child(box(div().id(`works-${s.id}`).absolute().left(d * ((art.works?.[0] ?? 0.805) - 0.075)).top(d * ((art.works?.[1] ?? 0.51) - 0.15)).size(d * 0.15), `${this.time}/scaffold.webp`)))
+      .when(this.stages[s.id].info?.dirty, (el) => el.child(box(div().id(`works-${s.id}`).absolute().left(d * ((art.works?.[0] ?? 0.805) - 0.075)).top(d * ((art.works?.[1] ?? 0.51) - 0.15)).size(d * 0.15), this.lit("scaffold", d * 0.15).slice(ART.length))))
       .child(box(div().id(`ring-${s.id}`).absolute().inset_0().opacity(hovered ? 1 : active ? 0.32 : 0).transition("opacity", 140), `${from}${art.img}-outline.webp`))
       .child(div().id(`hit-${s.id}`).absolute().left(d * 0.08).top(d * 0.16).w(d * 0.84).h(d * 0.7).cursor_pointer()
         .on_hover((on, cx) => { this.hover = on ? s.id : this.hover === s.id ? null : this.hover; cx.notify(); })
@@ -467,14 +474,14 @@ export default class AgeOfAgents extends View {
     const art = this.art(s.id), at = this.at(s.id), z = this.cam.s, d = art.d, on = this.set;
     if (!art.newer || on.motion !== "full" || this.thrift > 1 || d * z < 150) return;
     const X = (x) => (at.x + (x - 0.5) * d) * z, Y = (y) => (at.y + (y - 0.5) * d) * z, close = d * z > 330, night = this.time === "night";
-    const stage = (id, x, y, px, name, left) => div().id(`${id}-${this.epoch}`).absolute().left(X(x) - px / 2).top(Y(y) - px * 0.94).size(px).child(this.puppet(id, name, name, left));
+    const stage = (id, x, y, px, name, left) => div().id(`${id}-${this.epoch}`).absolute().left(X(x) - px / 2).top(Y(y) - px * 0.94).size(px).child(this.puppet(id, name, name, left, false, undefined, px));
     if (on.smoke) {
       art.flames.forEach(([x, y, size], i) => { const px = size * 1.45 * d * z; if (px > 7 && this.spare()) world.child(stage(`flame-${s.id}-${i}`, x, y, px, "flame", i % 2 === 0)); });
       art.flags.forEach(([x, y, size, left, tip], i) => {
         const px = size * 1.5 * d * z;
         if (px < 8 || (!close && i > 2) || !this.spare()) return;
         // The pole stands an eighth in from the picture's edge.
-        world.child(div().id(`flag-${s.id}-${i}-${this.epoch}`).absolute().left(X(x) - px * (left ? 0.865 : 0.135)).top(Y(y) - px * (tip ? 0.94 : 0.25)).size(px).child(this.puppet(`flag-${s.id}-${i}`, "flag", "flag", !left)));
+        world.child(div().id(`flag-${s.id}-${i}-${this.epoch}`).absolute().left(X(x) - px * (left ? 0.865 : 0.135)).top(Y(y) - px * (tip ? 0.94 : 0.25)).size(px).child(this.puppet(`flag-${s.id}-${i}`, "flag", "flag", !left, false, undefined, px)));
       });
       if (this.thrift === 0) art.smoke.slice(0, close ? 5 : 2).forEach(([x, y, size], i) => {
         for (let k = 0; k < 4; k++) {
@@ -495,6 +502,15 @@ export default class AgeOfAgents extends View {
     if (!night) art.hens.forEach(([x, y], i) => { if (this.spare()) world.child(jest(stage(`hen-${s.id}-${i}`, x, y, this.tall() * 0.42 * z, "hen", i % 2 === 0), x, y)); });
     if (art.cook) world.child(jest(stage(`cook-${s.id}`, ...art.cook, this.tall() * z, "cook", true), ...art.cook));
     if (art.haggle && !night) world.child(jest(stage(`haggle-${s.id}`, ...art.haggle, this.tall() * 1.1 * z, "haggle", true), ...art.haggle));
+  }
+
+  // Light spilling from fires, lamps and windows, over everybody near them.
+  bloom(world, s) {
+    const art = this.art(s.id), at = this.at(s.id), z = this.cam.s, d = art.d * z, id = `bloom-${s.id}-${art.img}-${this.time}`;
+    if (!art.newer || !this.set.bloom || d < 90 || !this.spare()) return;
+    const el = div().id(`${id}-${this.set.motion}`).absolute().left(at.x * z - d / 2).top(at.y * z - d / 2).size(d).child(image(`${ART}v2/${this.time}/${art.img}-glow.webp`).id(`${id}-img`).size_full());
+    if (this.set.motion === "full") el.loop("opacity", { from: 0.66, to: 1, period: 1100 + (hash(s.id) % 7) * 130 }); else el.opacity(0.85);
+    world.child(el);
   }
 
   // People of one settlement from back to front, with the pieces of the
@@ -538,7 +554,7 @@ export default class AgeOfAgents extends View {
     if (p.moving && !this.snap) { if (p.leg?.t0 !== p.t0 || p.leg.epoch !== this.epoch) p.leg = { t0: p.t0, epoch: this.epoch, move }; }
     const el = div().id(id).absolute().w(px).h(px).left(X - px / 2).top(Y - px * 0.82)
       .transition("left", p.leg && p.moving && !this.snap ? p.leg.move : move).transition("top", p.leg && p.moving && !this.snap ? p.leg.move : move)
-      .child(this.puppet(id, look.name, look.act, p.left, look.still, look.frame));
+      .child(this.puppet(id, look.name, look.act, p.left, look.still, look.frame, px));
     if (SINGS.has(look.name) && px > 14) el.children(this.notes(id, px));
     el.cursor_pointer().on_click((_e, cx) => {
       if (this.dragged) return;
@@ -549,15 +565,17 @@ export default class AgeOfAgents extends View {
       run("space.select", { id: w.home });
       run("agent.focus", { terminal: w.key });
     });
-    const close = this.street();
-    const line = p.say ?? (close && this.set.lastLine && w.role === "agent" ? this.lines[w.key] : null);
+    if (w.role === "agent") el.on_hover((on, cx) => { this.over = on ? w.key : this.over === w.key ? null : this.over; cx.notify(); });
+    // One line up close; the rest when nearer still, or pointed at.
+    const close = this.street(), more = this.over === w.key || this.cam.s > this.closeUp() * 1.5;
+    const line = p.say ?? (close && more && this.set.lastLine && w.role === "agent" ? this.lines[w.key] : null);
     if (this.set.badge && w.role === "agent" && w.status === "blocked" && !(close && this.set.tags)) el.child(div().absolute().top(-6).left(px / 2 - 7).size(14).rounded(7).bg(LIGHT.blocked).flex().items_center().justify_center().text_size(10).font_bold().text_color("#fff").child("!"));
     if (close && ((w.role === "agent" && this.set.tags) || p.say)) {
       const wide = p.say ? 130 : 210;
-      el.child(v_flex().absolute().left(px / 2 - wide / 2).bottom(px * 0.96 + this.lift(X, Y - px * 0.78, wide, w.role === "agent" ? 66 : 28)).w(wide).items_center()
+      el.child(v_flex().absolute().left(px / 2 - wide / 2).bottom(px * 0.96 + this.lift(X, Y - px * 0.78, wide, w.role === "agent" ? (more ? 66 : 26) : 28)).w(wide).items_center()
         .child(v_flex().max_w(wide).px(8).py(4).gap(1).rounded(5).bg(INK).border(1).border_color(w.role === "agent" ? LIGHT[w.status] : EDGE)
           .when(w.role === "agent", (b) => b.child(div().max_w(wide - 18).truncate().text_size(10.5).font_semibold().text_color(PARCHMENT).child(`${w.name ?? "Agent"} · ${SAYS[w.status]}`))
-            .child(div().max_w(wide - 18).truncate().text_size(10).text_color("#c9bd9f").child(w.title || "")))
+            .when(more && w.title, (b) => b.child(div().max_w(wide - 18).truncate().text_size(10).text_color("#c9bd9f").child(w.title))))
           .when(line, (b) => b.child(div().max_w(wide - 18).truncate().text_size(9.5).text_color("#a89c82").child(line)))));
     }
     return el;
@@ -626,6 +644,7 @@ export default class AgeOfAgents extends View {
     if (!this.gliding) for (const s of byDepth) if (near.has(s.id)) {
       this.life(world, s);
       this.crowd(world, s, [...this.town.people.values()].filter((p) => p.home === s.id), now);
+      this.bloom(world, s);
     }
     for (const c of this.clouds(land)) {
       if (Math.abs(c.x - this.cam.x) * z > W / 2 + c.w * z || Math.abs(c.y - this.cam.y) * z > H / 2 + c.w * z) continue;

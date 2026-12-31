@@ -67,7 +67,7 @@ export class Town {
       const order = seats.map((_, i) => (i + (w.role === "agent" ? 0 : h)) % seats.length);
       const free = order.find((i) => !taken.has(name + i)), i = free ?? order[0];
       const crowd = free === undefined ? 0.035 : 0; // all taken: squeeze in beside
-      return { x: seats[i][0] + ((h % 100) / 100 - 0.5) * crowd, y: seats[i][1] + ((h >> 8) % 100) / 100 * crowd * 0.4, seat: name + i };
+      return { x: seats[i][0] + ((h % 100) / 100 - 0.5) * crowd, y: seats[i][1] + (crowd && 0.012 + ((h >> 8) % 100) / 10000), seat: name + i };
     }
     const [x, y] = w.spots[name] ?? w.spots.square, wide = name === "inn" ? 0.15 : 0.07;
     return { x: x + ((h % 100) / 100 - 0.5) * wide, y: y + (((h >> 8) % 100) / 100 - 0.5) * wide * 0.6 };

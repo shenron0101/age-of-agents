@@ -2,8 +2,9 @@
 """Builds everything the mod loads (mods/age-of-agents/art/) from art-src/.
    art.py            everything, on all cores
    art.py tiger ...  only jobs whose name contains one of the words"""
-import json, subprocess, sys, zlib
+import json, os, subprocess, sys, zlib
 from concurrent.futures import ProcessPoolExecutor
+for k in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS"): os.environ.setdefault(k, "1")  # one core per job; the jobs run side by side
 from pathlib import Path
 import numpy as np
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
@@ -14,7 +15,26 @@ SRC, OUT = ROOT / "art-src", ROOT / "mods/age-of-agents/art"
 smooth = lambda x, a, b: (lambda t: t * t * (3 - 2 * t))(np.clip((x - a) / (b - a), 0, 1))
 load = lambda name: Image.open(SRC / f"{name}.png").convert("RGBA")
 
+SECOND = False  # baking an original job again for the second set: graded, into v2/
+
 def save(im, name, q=88):
+    if SECOND:
+        if not name.startswith(("day/", "night/")): return  # outlines and glows are shared
+        return sprite(im, name, q)
+    write(im, name, q)
+
+def sprite(im, name, q=90, graded=True):
+    """Graded, and for small pictures two smaller sizes: shrinking a big one on
+    screen in a single step looks grainy."""
+    time, what = name.removeprefix("v2/").split("/")
+    if time == "night" and what.startswith(("dragon", "tiger", "fox")):  # agents must be findable in the dark
+        a = np.asarray(im).astype(np.float32); a[..., :3] = np.clip(a[..., :3] * 1.5 + 5, 0, 255); im = Image.fromarray(a.astype("uint8"))
+    if graded: im = grade(im, time)
+    write(im, f"v2/{time}/{what}", q)
+    if im.width <= 420:
+        for step, px in (("s", 112), ("t", 56)): write(im.resize((px, px), Image.LANCZOS), f"v2/{time}/{step}/{what}", 92)
+
+def write(im, name, q=88):
     p = OUT / f"{name}.webp"
     p.parent.mkdir(parents=True, exist_ok=True)
     im.save(p, quality=q, method=4)
@@ -42,6 +62,75 @@ def night(im, k=0.5, lights=True):
 def both(im, name, q=88, day_k=1.0, night_k=0.5, lights=True):
     save(day(im, day_k), f"day/{name}", q)
     save(night(im, night_k, lights), f"night/{name}", q)
+
+# ---- the finish of the second set: relief, firelight, sheen, bloom, grade ----
+# Herdr draws flat pictures and has no shaders, so what a renderer would do on
+# the fly is worked out here once: normals and roughness are guessed from the paint.
+
+def grade(im, time):
+    """One look over land, towns and creatures: split tones and a soft S-curve."""
+    a = np.asarray(im.convert("RGBA")).astype(np.float32) / 255
+    rgb = graded(a[..., :3], time)
+    return Image.fromarray((np.clip(np.dstack([rgb, a[..., 3:]]), 0, 1) * 255).astype("uint8"))
+
+def graded(rgb, time):
+    luma = (rgb @ np.array([0.3, 0.59, 0.11], np.float32))[..., None]
+    low, high = (((-0.012, 0.0, 0.020), (0.012, 0.002, -0.010)) if time == "day" else ((-0.010, -0.002, 0.026), (0.030, 0.008, -0.020)))
+    rgb = rgb + np.array(low, np.float32) * (1 - luma) ** 2 + np.array(high, np.float32) * luma ** 0.7
+    curve = np.clip(rgb, 0, 1)
+    rgb = rgb * 0.7 + curve * curve * (3 - 2 * curve) * 0.3
+    grey = rgb.mean(2, keepdims=True)
+    return (grey + (rgb - grey) * (0.96 if time == "day" else 1.06)) * (0.90 if time == "day" else 1.0)
+
+def surface(rgb):
+    """Normals from the paint's light and dark at two scales; crevices; sheen."""
+    luma = rgb @ np.array([0.3, 0.59, 0.11], np.float32)
+    g = ndimage.gaussian_filter
+    height = 1.0 * (g(luma, 1.0) - g(luma, 6)) + 2.2 * (g(luma, 5) - g(luma, 24))
+    dy, dx = np.gradient(height)
+    n = np.dstack([-dx * 9, -dy * 9, np.ones_like(luma)])
+    n /= np.linalg.norm(n, axis=2, keepdims=True)
+    hollow = np.clip((g(luma, 9) - luma) * 2.2, 0, 0.35)
+    cool = smooth(rgb[..., 2] - rgb[..., 0], -0.04, 0.10)  # slate and water; not cloth, thatch or earth
+    return n, hollow, cool
+
+def finish(im, time, fires):
+    """The lit painting, and its bloom as a separate picture to flicker over it."""
+    src = np.asarray(im.convert("RGBA")).astype(np.float32) / 255
+    paint, alpha = src[..., :3], src[..., 3]
+    n, hollow, cool = surface(paint)
+    base = np.asarray((day(im) if time == "day" else night(im, 0.92))).astype(np.float32)[..., :3] / 255
+    size = im.width
+    y, x = np.mgrid[0:size, 0:size].astype(np.float32) / size
+    sun = np.array((-0.55, -0.5, 0.67) if time == "day" else (0.5, -0.55, 0.67), np.float32)
+    lit = base * (1 + (0.85 if time == "day" else 0.7) * (n @ sun - sun[2]))[..., None] * (1 - hollow * 0.8)[..., None]
+    warm = np.array([1.0, 0.56, 0.22], np.float32)
+    for fx, fy, fs in fires:
+        dx, dy = fx - x, (fy - fs * 0.5 - y) * 1.7  # the ground is seen aslant
+        far = np.hypot(dx, dy)
+        reach = 0.05 + fs * 1.9
+        fall = np.exp(-(far / reach) ** 1.5)
+        facing = np.clip((n[..., 0] * dx + n[..., 1] * dy) / (far + 1e-3) * 0.9 + n[..., 2] * 0.55, 0, 1.3)
+        lit += (paint * 0.8 + 0.03) * warm * (fall * facing * (0.30 if time == "day" else 0.85))[..., None]
+    half = sun + np.array([0, 0, 1], np.float32); half /= np.linalg.norm(half)
+    shine = np.clip(n @ half, 0, 1) ** 38 * cool
+    lit += shine[..., None] * (np.array([0.07, 0.07, 0.06]) if time == "day" else np.array([0.10, 0.14, 0.21])).astype(np.float32)
+    out = np.clip(graded(np.clip(lit, 0, 1.4), time), 0, 1)
+    done = Image.fromarray((np.dstack([out, alpha]) * 255).astype("uint8"))
+
+    # Whatever burns or is lit from inside spills over its surroundings.
+    m = 700
+    small = np.asarray(im.resize((m, m), Image.LANCZOS).convert("RGBA")).astype(np.float32) / 255
+    r, b = small[..., 0], small[..., 2]
+    burns = smooth(r - b, 0.42, 0.62) * smooth(r, 0.72, 0.92) * small[..., 3]
+    glow = sum(ndimage.gaussian_filter(burns, s) * w for s, w in ((3, 0.55), (10, 0.9), (30, 1.5)))
+    yy, xx = np.mgrid[0:m, 0:m].astype(np.float32) / m
+    for fx, fy, fs in fires: glow += (0.26 if time == "day" else 0.38) * np.exp(-(((xx - fx) ** 2 + ((yy - fy + fs * 0.45) * 1.25) ** 2) / (fs * 1.25) ** 2))
+    glow = 1 - np.exp(-glow * (0.55 if time == "day" else 1.15))
+    core = np.clip(glow * 1.3, 0, 1)[..., None]
+    tint = np.array([1.0, 0.47, 0.13]) * (1 - core) + np.array([1.0, 0.76, 0.40]) * core
+    bloom = Image.fromarray((np.dstack([tint, np.clip(glow, 0, 0.62)]) * 255).astype("uint8"))
+    return done, bloom
 
 # ---- jobs ----
 
@@ -200,41 +289,46 @@ def ragged(im):
     im.putalpha(Image.fromarray((alpha * (1 - w) + np.minimum(alpha, soft) * w).astype("uint8")))
     return im
 
-def plot2(name):
-    im = unkey(name)
+def plans():
+    return json.loads(subprocess.run(["node", str(ROOT / "tools/traces.mjs")], capture_output=True, text=True, check=True).stdout)
+
+def plot2(name, time):
+    im, plan = unkey(name), next(p for p in plans().values() if p["img"] == name)
+    lit, bloom = finish(ragged(im.copy()).resize((1400, 1400), Image.LANCZOS), time, plan["flames"])
+    write(lit, f"v2/{time}/{name}", 90)
+    write(lit.resize((560, 560), Image.LANCZOS), f"v2/{time}/{name}-small", 90)
+    write(bloom, f"v2/{time}/{name}-glow", 88)
+    pieces(name, plan, lit, time)
+    if time == "night": return
     small = im.getchannel("A").point(lambda v: 255 if v > 110 else 0).resize((1024, 1024), Image.LANCZOS)
     ring = ImageChops.subtract(small.filter(ImageFilter.MaxFilter(11)), small)
     line = Image.new("RGBA", small.size, (255, 255, 255, 0))
     line.putalpha(ImageChops.lighter(ring, ring.filter(ImageFilter.GaussianBlur(7))))
-    save(line, f"v2/{name}-outline")
-    im = ragged(im)
-    for tag, px in BIG:
-        cut = im.resize((px, px), Image.LANCZOS)
-        save(day(cut), f"v2/day/{name}{tag}")
-        save(night(cut, 0.92), f"v2/night/{name}{tag}")
-        if not tag: pieces(name, {t: Image.open(OUT / f"v2/{t}/{name}.webp").convert("RGBA") for t in ("day", "night")})
+    write(line, f"v2/{name}-outline")
 
-def pieces(name, lit):
-    """Things people can be behind, cut from the finished picture along towns.js."""
-    plans = json.loads(subprocess.run(["node", str(ROOT / "tools/traces.mjs")], capture_output=True, text=True, check=True).stdout)
-    plan = next(p for p in plans.values() if p["img"] == name)
-    n = lit["day"].width
-    for what, p in plan["pieces"].items():
-        big = Image.new("L", (n * 2, n * 2))
-        ImageDraw.Draw(big).polygon([(x * n * 2, y * n * 2) for x, y in p["cut"]], fill=255)
-        mask = big.resize((n, n), Image.LANCZOS).filter(ImageFilter.GaussianBlur(0.8))
+def pieces(name, plan, im, time):
+    """Things people can be behind, cut from the finished picture along towns.js.
+    Each is worked out inside its own box, not across the whole picture."""
+    n = im.width
+    def cut(p, room):
         l, t, r, b = p["box"]
-        box = (round(l * n), round(t * n), round(r * n), round(b * n))
-        for time, im in lit.items():
-            cut = im.copy()
-            cut.putalpha(ImageChops.multiply(im.getchannel("A"), mask))
-            save(cut.crop(box), f"v2/{time}/piece-{name}-{what}", 90)
-        if what == plan["hall"]:
-            solid = ImageChops.multiply(lit["day"].getchannel("A"), mask).point(lambda v: 255 if v > 110 else 0)
+        box = (round((l - room) * n), round((t - room) * n), round((r + room) * n), round((b + room) * n))
+        big = Image.new("L", ((box[2] - box[0]) * 2, (box[3] - box[1]) * 2))
+        ImageDraw.Draw(big).polygon([((x * n - box[0]) * 2, (y * n - box[1]) * 2) for x, y in p["cut"]], fill=255)
+        part = im.crop(box)
+        mask = big.resize(part.size, Image.LANCZOS).filter(ImageFilter.GaussianBlur(0.8))
+        return part, ImageChops.multiply(part.getchannel("A"), mask)
+    for what, p in plan["pieces"].items():
+        part, alpha = cut(p, 0)
+        part.putalpha(alpha)
+        write(part, f"v2/{time}/piece-{name}-{what}", 92)
+        if what == plan["hall"] and time == "day":
+            part, alpha = cut(p, 0.02)
+            solid = alpha.point(lambda v: 255 if v > 110 else 0)
             ring = ImageChops.subtract(solid.filter(ImageFilter.MaxFilter(9)), solid)
-            line = Image.new("RGBA", (n, n), (255, 226, 150, 0))
+            line = Image.new("RGBA", part.size, (255, 226, 150, 0))
             line.putalpha(ImageChops.lighter(ring, ring.filter(ImageFilter.GaussianBlur(6))))
-            line.crop((round((l - .02) * n), round((t - .02) * n), round((r + .02) * n), round((b + .02) * n))).save(OUT / f"v2/hall-{name}.webp", quality=88)
+            write(line, f"v2/hall-{name}")
 
 def life():
     """Flames, flags, hens and a dog; flames are light, so the night leaves them be."""
@@ -250,9 +344,9 @@ def life():
             cell = moved.resize((200, 200), Image.LANCZOS)
             for side, pic in (("", cell), ("r", cell.transpose(Image.FLIP_LEFT_RIGHT))):
                 if what == "flame":
-                    for time in ("day", "night"): save(pic, f"v2/{time}/flame-{side}{n}", 90)
+                    for time in ("day", "night"): sprite(pic, f"v2/{time}/flame-{side}{n}", graded=False)
                 else:
-                    save(day(pic, 0.95), f"v2/day/{what}-{side}{n}", 90); save(night(pic, 0.86), f"v2/night/{what}-{side}{n}", 90)
+                    sprite(day(pic, 0.95), f"v2/day/{what}-{side}{n}"); sprite(night(pic, 0.86), f"v2/night/{what}-{side}{n}")
 
 def folk2():
     im = Image.open(SRC / "v2/folk-town.png").convert("RGBA")
@@ -265,7 +359,7 @@ def folk2():
             moved.paste(cell, (c // 2 - (box[0] + box[2]) // 2, int(c * 0.94) - box[3]))
             cell = ground_shadow(moved).resize((256, 256), Image.LANCZOS)
             for side, pic in (("", cell), ("r", cell.transpose(Image.FLIP_LEFT_RIGHT))):
-                save(day(pic, 0.95), f"v2/day/{what}-{side}{n}", 90); save(night(pic, 0.86), f"v2/night/{what}-{side}{n}", 90)
+                sprite(day(pic, 0.95), f"v2/day/{what}-{side}{n}"); sprite(night(pic, 0.86), f"v2/night/{what}-{side}{n}")
 
 def smoke():
     """Three soft puffs, drawn here."""
@@ -294,13 +388,21 @@ JOBS = {
     "folk-walk": (sheet, "folk-walk", ["water", "traveller", "smith", "guard"], True, 256),
     "wild-sheet": (sheet, "wild-sheet", ["crow", "cart", "pilgrim", "watchman"], False, 256),
     "props": (props, "props-sheet"), "clouds": (clouds, "cloud-banks"), "sea": (sea, "cloud-sea"), "light": (light,), "foam": (foam,),
-    **{f"v2-{n}": (plot2, n) for n in ("camp-2", "hamlet-2", "village-2", "town-2", "city-2")},
+    **{f"v2-{n}-{t}": (plot2, n, t) for n in ("camp-2", "hamlet-2", "village-2", "town-2", "city-2") for t in ("day", "night")},
     "v2-life": (life,), "v2-folk": (folk2,), "v2-smoke": (smoke,),
 }
+
+def again(job, *args):
+    global SECOND
+    SECOND = True
+    try: job(*args)
+    finally: SECOND = False
+
+JOBS |= {f"v2-again-{n}": (again, *j) for n, j in list(JOBS.items()) if n.startswith(("terrain", "plot-tavern", "folk", "wild", "props", "cloud", "sea")) or n.endswith("-sheet")}
 
 if __name__ == "__main__":
     want = sys.argv[1:]
     todo = [j for n, j in JOBS.items() if not want or any(w in n for w in want)]
-    with ProcessPoolExecutor(max_workers=6) as pool:
+    with ProcessPoolExecutor(max_workers=max(2, min(12, (os.cpu_count() or 4) // 2))) as pool:
         for f in [pool.submit(j[0], *j[1:]) for j in todo]: f.result()
     print(len(todo), "jobs done")

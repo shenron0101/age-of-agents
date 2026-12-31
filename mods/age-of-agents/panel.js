@@ -38,6 +38,13 @@ export class Panel {
       return state;
     });
     this.fill();
+    if (!checking()) cx.timer.every(700, (cx) => this.watch(cx));
+  }
+
+  // The live line follows the maps, which read git on their own time.
+  watch(cx) {
+    const seen = JSON.stringify(live.git);
+    if (seen !== this.seen) { this.seen = seen; cx.notify(); }
   }
 
   values() { return resolve(this.config(), layoutOptions(), shared("aoa.settings")); }
@@ -55,7 +62,7 @@ export class Panel {
   counting() {
     const s = spaces().find((x) => x.active), info = s && live.git[s.id];
     if (info) return { name: s.name, info, ...measure(info, this.now.growth) };
-    return { name: s?.name, info: null, kind: this.now.growth === "smart" ? "total" : this.now.growth, count: 0 };
+    return { name: s?.name, info: null, reading: !!s && live.git[s.id] === undefined, kind: this.now.growth === "smart" ? "total" : this.now.growth, count: 0 };
   }
   limits() { return this.now.limits[this.counting().kind]; }
   bound(i, n) { const { kind } = this.counting(); this.save({ limits: { ...this.now.limits, [kind]: setLimit(this.now.limits[kind], i, n) } }); }
@@ -108,7 +115,7 @@ export class Panel {
         .child(div().flex_1().text_size(12).text_color(FAINT).child(STAGES[i][0].toUpperCase() + STAGES[i].slice(1)))
         .child(step(i, -1)).child(Input.new(this.bounds[i - 1]).w(58).h(24).px(6).rounded(4).border(1).border_color(EDGE).bg(DARK).text_size(12).text_color(INK)).child(step(i, 1))))
       .child(this.chips("preset", [["quick", "Quick"], ["normal", "Normal"], ["epic", "Epic"]], fit, (n) => this.save({ limits: { ...this.now.limits, [c.kind]: preset(n, usual) } })))
-      .child(div().text_size(11.5).text_color(GOLD).child(c.info ? `${c.name}: ${c.count} commit${c.count === 1 ? "" : "s"} → ${STAGES[stageFor(c.count, limits)]}` : `${c.name ?? "This space"}: no git repository → camp`));
+      .child(div().text_size(11.5).text_color(GOLD).child(c.info ? `${c.name}: ${c.count} commit${c.count === 1 ? "" : "s"} → ${STAGES[stageFor(c.count, limits)]}` : c.reading ? `${c.name}: reading its history…` : `${c.name ?? "This space"}: no git repository → camp`));
   }
 
   row(item) {

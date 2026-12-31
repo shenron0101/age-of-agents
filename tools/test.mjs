@@ -149,3 +149,39 @@ assert.deepEqual(await tell(), [6, 3, 4, 5]);
 assert.deepEqual(await tell({ noMerges: true }), [5, 2, 3, 4]);
 assert.deepEqual(await tell({ mine: true }), [4, 2, 3, 3]);
 console.log("settings ok");
+
+// ---- detailed settlements: paths, seats and what hides whom ----
+import { TOWNS, nearest, solid, hides, ground } from "../mods/age-of-agents/towns.js";
+
+import { CROWD } from "../mods/age-of-agents/art.js";
+for (const [name, plan] of Object.entries(TOWNS)) {
+  const clear = (line, what) => { for (let i = 1; i < line.length; i++) for (let k = 0; k <= 20; k++) { const q = [0, 1].map((j) => line[i - 1][j] + (line[i][j] - line[i - 1][j]) * k / 20); for (const [n, p] of Object.entries(plan.pieces)) assert.ok(!solid(p, q), `${name}: ${what} runs through ${n} at ${q}`); } };
+  for (const [a, b, ...mid] of plan.ways) clear([plan.at[a], ...mid, plan.at[b]], `${a}-${b}`);
+  const first = Object.keys(plan.at)[0], all = [];
+  for (const n of Object.keys(plan.at)) if (n !== first) assert.ok(route(plan, first, n), `${name}: no way to ${n}`);
+  for (const k of ["work", "den", "call", ...Object.values(PEOPLE).map((p) => p.spot), "inn", "hall", "garden", "wood", "gate"]) assert.ok(plan.seats[k]?.length, `${name}: no ${k}`);
+  for (const [k, seats] of Object.entries(plan.seats)) for (const s of seats) { clear([plan.at[nearest(plan, s)], s], `to ${k}`); all.push(s); }
+  for (const p of Object.values(plan.pieces)) {
+    const x = p.base[1][0], y = ground(p, x);
+    if (!p.through) { assert.ok(hides(p, x, y - 0.006, 0.05, 0.08), `${name}: behind`); assert.ok(!hides(p, x, y + 0.02, 0.05, 0.08), `${name}: in front`); }
+  }
+  for (const t of ["day", "night"]) for (const f of [plan.img, `${plan.img}-small`, `${plan.img}-glow`, ...Object.keys(plan.pieces).map((n) => `piece-${plan.img}-${n}`)]) assert.ok(existsSync(`mods/age-of-agents/art/v2/${t}/${f}.webp`), f);
+  // A day and a night of town life: nobody shares a seat or cuts through a wall.
+  const t = new Town(), who = [...CROWD.map((kind, i) => ({ key: `p${i}`, role: "person", kind, status: "idle", home: "s", plan, d: plan.d, size: 23 })),
+    ...["working", "idle", "blocked"].map((status, i) => ({ key: `a${i}`, role: "agent", kind: "dragon", status, home: "s", plan, d: plan.d, size: 40 })),
+    ...plan.patrols.map((beat, i) => ({ key: `b${i}`, role: "person", kind: "guard", beat, status: "idle", home: "s", plan, d: plan.d, size: 23 }))];
+  let walked = 0;
+  for (const time of ["day", "night"]) for (let i = 0; i < 1600; i++) {
+    const now = i * 250 + (time === "night" ? 1e6 : 0);
+    t.sync(who, now, time); t.tick(now);
+    const agents = [...t.people.values()].filter((p) => p.want.role === "agent");
+    assert.equal(new Set(agents.map((p) => p.seat)).size, agents.length, `${name}: two agents on one seat`);
+    for (const p of t.people.values()) {
+      if (p.moving) walked++;
+      if (!p.want.beat) { const q = t.position(p, now); for (const [n, piece] of Object.entries(plan.pieces)) assert.ok(!solid(piece, [q.x, q.y]), `${name}: ${p.key} inside ${n}`); }
+    }
+  }
+  assert.ok(walked > 500, `${name}: nobody walks`);
+}
+for (const n of ["cook", "haggle", "monk", "lady", "flame", "flag", "hen", "dog", "dragon-walk", "farm"]) for (const t of ["day", "night"]) for (const step of ["", "s/", "t/"]) for (const k of [0, 3]) assert.ok(existsSync(`mods/age-of-agents/art/v2/${t}/${step}${n}-r${k}.webp`), n);
+console.log("detailed settlements ok");

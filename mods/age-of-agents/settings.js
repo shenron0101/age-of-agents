@@ -48,6 +48,7 @@ export const GROUPS = [
   ] },
   { id: "display", title: "Display", items: [
     pick("art", "Art", [["v2", "Detailed"], ["v1", "Original"]]),
+    sw("bloom", "Firelight glow", "Fires, lamps and windows spill light around them. Detailed art only."),
     pick("motion", "Motion", [["full", "Full"], ["calm", "Calm"], ["still", "Still"]], "Calm and Still use less of the computer."),
     pick("labels", "Place names", [["always", "Always"], ["hover", "On hover"]]),
   ] },
@@ -86,7 +87,7 @@ export function defaults(config = {}, look = {}) {
     tags: true, lastLine: true, badge: true,
     jokes: true, market: "live", jokeSecs: 8,
     time: look.time ?? "auto", dayFrom: from, dayTo: to,
-    art: "v2", motion: "full", labels: "always",
+    art: "v2", bloom: true, motion: "full", labels: "always",
   };
 }
 
