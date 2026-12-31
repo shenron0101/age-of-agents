@@ -404,6 +404,18 @@ def sea(name):
     im = load(name).resize((1600, 1600), Image.LANCZOS)
     for time, light in (("day", 0.8), ("night", 0.46)): save(dusk(im, light), f"{time}/{name}", 85)
 
+# The same clouds, darker the further out they lie, from the pictures already made.
+def deep():
+    for time in ("day", "night"):
+        def made(name): return np.asarray(Image.open(ROOT / f"mods/age-of-agents/art/v2/{time}/{name}.webp").convert("RGBA")).astype(float)
+        def keep(a, name, q, size=None):
+            im = Image.fromarray(np.clip(a, 0, 255).astype("uint8"))
+            (im.resize(size, Image.LANCZOS) if size else im).save(ROOT / f"mods/age-of-agents/art/v2/{time}/{name}.webp", quality=q, method=6)
+        for k in range(4):
+            a = made(f"cloud-{k}")
+            for tier, light in ((1, 0.74), (2, 0.52), (3, 0.36)): keep(a * [light, light, light, 1], f"cloud-{k}-{tier}", 82, (600, 372))
+        keep(made("cloud-sea") * [0.38, 0.38, 0.38, 1], "cloud-deep", 82)
+
 def dusk(im, k):
     a = np.asarray(im.convert("RGBA")).astype(float)
     grey = a[..., :3].mean(2, keepdims=True)
@@ -659,7 +671,7 @@ JOBS = {
     "v2-pose-life": (poses, "folk-life", [(2, "beam", 208), (3, "friends", 200)]),
     "v2-flight": (feats, "flight", [("dragon-fly", True, [36, 42, 47, 52, 57, 62]), ("dragon-up", True, [36, 42, 48, 54, 60, 66]), ("dragon-fire", True, [48, 53, 58, 62, 66, 72]), ("dragon-roar", False, [12, 18, 22, 26, 32, 38])]),
     "v2-feats": (feats, "feats", [("bear-roar", False, [66, 57, 52, 48, 44, 38]), ("tiger-run", False, [0, 2, 4, 6, 8, 10]), ("fox-run", False, [0, 2, 3, 4, 6, 8]), ("tiger-roar", False, [70, 75, 79, 83, 88, 94])]),
-    "v2-events": (events,), "v2-sky": (sky,),
+    "v2-events": (events,), "v2-sky": (sky,), "v2-deep": (deep,),
     "v2-walk-a": (strides, "walk-a", [("water-go", 0.866), ("traveller-go", 0.866), ("smith-go", 0.88), ("guard-go", 0.985)], [[26, 29, 31, 34, 36, 39]] * 4),
     "v2-walk-b": (strides, "walk-b", [("lady-go", 0.866), ("monk-go", 0.866), ("boy-go", 0.72), ("girl-go", 0.70)], [[16, 21, 26, 31, 36, 41]] * 2 + [[20, 22, 24, 26, 28, 30]] * 2),
 }
