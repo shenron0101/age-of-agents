@@ -69,14 +69,19 @@ See it now: `herdr-app do age-of-agents.NAME`, where NAME is `feat`, `fireworks`
 `expand`. Several are in the command palette too.
 
 **⚙ on the map** has what counts as growth and how many commits each stage needs, rivers, birds, people, sizes, seasons, weather,
-big moments, day hours and motion. Display > Motion > Calm or Still is lighter on the computer. `mods/age-of-agents/config.json` holds the defaults and
+big moments, day hours and motion. `mods/age-of-agents/config.json` holds the defaults and
 which creature each agent is. How solid the background is, is in Herdr's Settings > Look.
+
+**Lighter on the computer:** ⚙ > Power > Low power, or "low power on or off" in the command palette, turns the map into a still
+painting: creatures still change pose and settlements still grow, but nothing moves by itself. Your other choices come back when
+you turn it off. The map also rests while you are in another app, unless you switch that off there.
 
 ## What it reads and runs
 
 - `git`, to count commits and show files, changes and history. It never fetches. "Stage all & commit" and the worktree menus
   write to Git, only when you use them.
 - `hc read`: the last line each agent wrote, shown above its creature when you zoom in. It stays on your computer.
+- The System panel, while it is open: `/proc`, `ps` and `nvidia-smi`. It shows program names and memory use, and stores nothing.
 - The network only if you turn on Jokes in ⚙: crypto jokes that read public prices from CoinGecko and alternative.me.
 - The list view reads session titles from OpenCode's local database, and the add-machine dialog reads `~/.ssh/config`.
 - On Omarchy only, Workspace's code follows the desktop's font by writing `font` and `ui_font` in Herdr's `settings.json`.

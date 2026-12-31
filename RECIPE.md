@@ -31,6 +31,7 @@ day. Around it is a full keyboard-driven window: tabs on top, terminals in the m
 - **Big moments:** an agent that finishes at least ten seconds of work celebrates (dragon flight, bear roar, tiger leaps, fox
   run); a commit lights fireworks, a push sends a ship, a blocked agent lights a beacon, a new stage is raised on screen. In the
   full window, two idle minutes start a camera tour.
+- **Low power** makes the map a still painting; by default it also rests while Herdr is not the active window.
 - **Shortcuts** are in `keys.json`, for this layout only.
 
 ## Built from
@@ -40,7 +41,7 @@ day. Around it is a full keyboard-driven window: tabs on top, terminals in the m
   column `panel` with the stack `panel-body`: `aoa-ws-files`, `aoa-ws-changes`, `aoa-ws-graph`, `aoa-system`). Theme `themes/age-of-agents.json`.
 - `mods/age-of-agents`: the map. `main.js` draws; `world.js` places settlements; `roads.js` and `towns.js` hold the traced roads,
   rivers, paths and buildings; `growth.js` reads Git; `social.js` and `talk.js` run town life; `wild.js` the roads and rivers;
-  `daytime.js` light, season and weather; `show.js` the big moments; `settings.js` and `panel.js` the settings; `jokes.js` the optional jokes; `art/` the pictures.
+  `daytime.js` light, season and weather; `clock.js` the map's own clock, which stops while it rests; `show.js` the big moments; `settings.js` and `panel.js` the settings; `jokes.js` the optional jokes; `art/` the pictures.
 - `mods/aoa-system`: the System panel. `sys.js` parses the readings, `main.js` draws; `tools/neon.py` renders its pictures.
 - The other `mods/aoa-*`: the window, a modified copy of [Workspace](https://github.com/tahadx/workspace) (MIT), see `NOTICE.md`.
 - Runs `git`, `hc read` and `hc machine`, for the System panel `cat`, `ps`, `sleep` and `nvidia-smi`, and `python3` for OpenCode session titles. Reads the network only with jokes switched on.

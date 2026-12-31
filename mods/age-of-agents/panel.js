@@ -13,7 +13,7 @@ export class Panel {
   constructor(config) { this.config = config; }
 
   init(cx) {
-    this.open = new Set([props()?.group ?? "growth"]);
+    this.open = new Set([props()?.group ?? "power"]);
     this.sliders = {};
     this.now = this.values();
     for (const item of Object.values(ITEMS)) if (item.kind === "slider") {
@@ -131,6 +131,7 @@ export class Panel {
         .child(div().text_size(14).font_semibold().text_color(INK).child("Realm settings"))
         .child(h_flex().gap(12).child(this.tap("reset-all", div(), () => this.resetAll()).text_size(11.5).text_color(FAINT).child("Reset all"))
           .child(this.tap("close", div(), () => closeOverlay(props().overlay)).text_size(16).text_color(INK).child("×"))))
+      .when(this.now.lowPower, (el) => el.child(div().flex_none().w_full().px(14).py(6).text_size(11).text_color(GOLD).child("Low power is on: movement and weather are paused.")))
       .child(v_flex().id("aoa-settings-list").flex_1().min_h(0).overflow_y_scrollbar().p(10).gap(8).children(GROUPS.map((g) => {
         const open = this.open.has(g.id);
         return v_flex().flex_none().w_full().rounded(6).bg(CARD).border(1).border_color("#5c4b2e")

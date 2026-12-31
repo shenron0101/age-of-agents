@@ -825,7 +825,7 @@ export class Palette extends Workspace {
     // shared order (needs you, done, working, idle). No status headers.
     for (const rank of [4, 3, 2, 1]) {
       const roots = rest.filter((s) => !emitted.has(s.id) && (RANK[s.status] ?? 1) === rank
-        && !parentOf(s) && !this.isWorktree(s));
+        && !parentOf(s)); // a worktree whose repo has no space here is a root of its own
       roots.forEach((s) => emit(s));
     }
 
@@ -844,7 +844,8 @@ export class Palette extends Workspace {
     // row — a click starts a shell there — so it is still a space, and exiting a
     // pinned space's shell must not take one off the count while the row stays.
     // A checkout under its repo (worktree space or listed one) is not a place.
-    this.placeTotal = placeCount(all, shownPins, (s) => this.isWorktree(s));
+    const underPins = new Set(pinRowList.filter(({ s }) => !s || this.isWorktree(s)).flatMap(({ p }) => this.pinChildren(p, all, [], ps).spaces.map((w) => w.id)));
+    this.placeTotal = placeCount(all, shownPins, (s) => this.isWorktree(s) && (Boolean(parentOf(s)) || underPins.has(s.id)));
     return out;
   }
 

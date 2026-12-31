@@ -2857,9 +2857,6 @@ export class Sidebar extends Workspace {
           if (!open) continue;
           if (!mine.length) add(null, () => newSpaceRow(m), 28, `mnew-${m ?? "local"}`);
         }
-        // A worktree is a checkout, never a row of a section: one whose repo has
-        // no space here is drawn with the other unheld checkouts, below.
-        const loose = mine.filter((s) => !pinnedIds.has(s.id) && !this.isWorktree(s));
         // One flat list: the pins in the order they were made, then every other
         // place. No Pinned or status header — a place's state shows on its own
         // row, and the fixed "Spaces" row carries the activity readout. The
@@ -2894,6 +2891,10 @@ export class Sidebar extends Workspace {
         }
         // Everything else, in the order the shared sort already gives: what needs
         // you, done, working, idle, then the app's order inside each state.
+        // `top` leaves out the worktrees drawn under their repo's space. One whose
+        // repo has no space (or pin) here gets a row of its own, or it would be
+        // open and yet nowhere to be seen.
+        const loose = mine.filter((s) => !pinnedIds.has(s.id) && !drawnPinWorktrees.has(s.id));
         for (const s of loose) {
           const r = RANK[s.status ?? "idle"] ?? RANK.idle;
           const id = manyMachines ? `${mid}-sec-${r}` : `sec-${r}`;
@@ -2901,6 +2902,8 @@ export class Sidebar extends Workspace {
         }
 
       }
+      // Those rows are places too: count every worktree not drawn under another.
+      this.spaceCount = placeCount(allSpaces, pinsNow, (s) => this.isWorktree(s) && (forest.parents.has(s.id) || drawnPinWorktrees.has(s.id)));
       this.publishOrder(order);
       rows = out;
     }

@@ -7,6 +7,11 @@
   },
   "palette": [
     {
+      "title": "Age of Agents: low power on or off",
+      "command": "age-of-agents.power",
+      "words": "cpu battery still"
+    },
+    {
       "title": "Age of Agents: cinematic tour",
       "command": "age-of-agents.tour",
       "words": "map camera"

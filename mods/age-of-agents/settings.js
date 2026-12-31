@@ -8,6 +8,10 @@ const slide = (key, label, min, max, step, unit = "", hint) => ({ kind: "slider"
 const pick = (key, label, choices, hint) => ({ kind: "choice", key, label, choices, hint });
 
 export const GROUPS = [
+  { id: "power", title: "Power", items: [
+    sw("lowPower", "Low power", "A still painting: creatures still change pose and growth still shows, but nothing moves by itself."),
+    sw("rest", "Rest when Herdr is not active", "The map holds still while you are in another app, and carries on when you return."),
+  ] },
   { id: "growth", title: "Growth", items: [
     pick("growth", "What counts", [["smart", "Smart"], ["branch", "This branch"], ["total", "Whole repo"], ["week", "7 days"], ["month", "30 days"], ["quarter", "90 days"]], "Smart: a branch's own commits, or the whole history on the main branch."),
     { kind: "limits", key: "limits", label: "Commits needed" },
@@ -98,6 +102,7 @@ export function defaults(config = {}, look = {}) {
     tags: true, lastLine: true, badge: true,
     season: "auto", weather: "auto", feats: true, events: true, beacons: true, storms: true, tour: "full",
     jokes: config.jokes !== false, market: "live", jokeSecs: 8,
+    lowPower: false, rest: true,
     time: look.time ?? "auto", dayFrom: from, dayTo: to,
     art: "v2", bloom: true, motion: "full", labels: "always",
     ...companion?.options?.defaults,
@@ -118,6 +123,9 @@ export function resolve(config, look, saved) {
   if (out.dayTo <= out.dayFrom) out.dayTo = Math.min(24, out.dayFrom + 1);
   return out;
 }
+// What the map does under low power. The saved choices are left as they are.
+const QUIET = { motion: "still", tour: "off", rivers: false, birds: false, travellers: false, revelry: false, talk: false, lastLine: false, feats: false, events: false };
+export const effective = (set) => (set.lowPower ? { ...set, ...QUIET } : set);
 export function without(saved, group) {
   const out = { ...saved };
   for (const item of GROUPS.find((g) => g.id === group)?.items ?? []) delete out[item.key];
