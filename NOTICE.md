@@ -1,4 +1,9 @@
-# Parts by others
+# Notices
+
+The code is MIT ([LICENSE](LICENSE)). So is the art, as far as rights in it exist: it was made with AI image and video generation
+(Higgsfield), then cut, lit and graded by the scripts in `tools/`. Higgsfield's terms do not allow using it to train AI models.
+
+## Parts by others
 
 - **[Workspace](https://github.com/tahadx/workspace)** by Taha Sadough, MIT ([license](LICENSE-tahadx-workspace.txt)),
   commit `34c1c8b`. The window around the map is a modified copy of it: `layouts/Age-of-Agents.json`, `keys.json` and every

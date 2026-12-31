@@ -29,7 +29,7 @@ python3 tools/install.py
 herdr-app do layout.switch --name Age-of-Agents
 ```
 
-The download is about 230 MB, the installed layout about 55 MB. The layout, its mods, its theme and its shortcuts come together. Your
+The download is about 230 MB, the installed layout about 70 MB. The layout, its mods, its theme and its shortcuts come together. Your
 other layouts, settings and shortcuts stay as they are; `keys.json` is backed up before this layout's section is added.
 It looks best with the JetBrains Mono font installed.
 

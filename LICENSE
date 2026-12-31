@@ -19,11 +19,3 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-
----
-
-This license covers the code and, as far as rights in it exist, the art.
-The art was made with AI image and video generation (Higgsfield) and then cut,
-lit and graded by the scripts in tools/.
-
-Parts by others keep their own licenses; see NOTICE.md.
