@@ -54,8 +54,10 @@ export function resample(line, gap) {
 }
 
 // The shortest way along the roads, as a line of points; null if there is none.
-export function route(terrain, from, to) {
-  const road = ROADS[terrain], best = { [from]: 0 }, back = {}, open = [from];
+// `road`: a terrain number, or a settlement's own { at, ways }.
+export function route(road, from, to) {
+  road = ROADS[road] ?? road;
+  const best = { [from]: 0 }, back = {}, open = [from];
   while (open.length) {
     open.sort((a, b) => best[a] - best[b]);
     const here = open.shift();

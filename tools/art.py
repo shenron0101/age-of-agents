@@ -2,11 +2,11 @@
 """Builds everything the mod loads (mods/age-of-agents/art/) from art-src/.
    art.py            everything, on all cores
    art.py tiger ...  only jobs whose name contains one of the words"""
-import sys, zlib
+import json, subprocess, sys, zlib
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 import numpy as np
-from PIL import Image, ImageChops, ImageFilter
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
 from scipy import ndimage
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -175,6 +175,112 @@ def foam():
                 rgba = np.dstack([np.full((n, n), c) for c in colour] + [a * k])
                 save(Image.fromarray(rgba.astype("uint8")), f"{time}/foam-{look}-{step}", 85)
 
+# ---- second art set (art-src/v2 -> art/v2): painted on magenta, cut out here ----
+
+def unkey(name):
+    """The painting without its magenta backdrop, and without its pink tinge."""
+    c = np.asarray(Image.open(SRC / "v2" / f"{name}.png").convert("RGB")).astype(np.float32)
+    back = np.median(np.concatenate([c[:60].reshape(-1, 3), c[-60:].reshape(-1, 3)]), axis=0)
+    tinge = lambda x: np.minimum(x[..., 0], x[..., 2]) - x[..., 1]
+    a = 1 - np.clip((tinge(c) - 14) / (tinge(back[None])[0] * 0.8 - 14), 0, 1)
+    seen = ndimage.label(a > 0.5)[0]
+    main = np.bincount(seen.ravel())[1:].argmax() + 1
+    a = a * ndimage.binary_dilation(seen == main, iterations=6)  # specks of paint out on the backdrop
+    k = np.maximum(a, 0.05)[..., None]
+    fg = np.clip((c - (1 - k) * back) / k, 0, 255)
+    over = np.clip(tinge(fg), 0, None)
+    fg[..., 0] -= over; fg[..., 2] -= over
+    return Image.fromarray(np.dstack([fg, a * 255]).clip(0, 255).astype("uint8"))
+
+def ragged(im):
+    """The rim of the ground melts into the land; roofs and towers stay crisp."""
+    alpha = np.asarray(im.getchannel("A")).astype(float)
+    soft = ndimage.gaussian_filter(ndimage.minimum_filter(alpha, 25), 11)
+    w = smooth(np.linspace(0, 1, im.height)[:, None], 0.45, 0.6)
+    im.putalpha(Image.fromarray((alpha * (1 - w) + np.minimum(alpha, soft) * w).astype("uint8")))
+    return im
+
+def plot2(name):
+    im = unkey(name)
+    small = im.getchannel("A").point(lambda v: 255 if v > 110 else 0).resize((1024, 1024), Image.LANCZOS)
+    ring = ImageChops.subtract(small.filter(ImageFilter.MaxFilter(11)), small)
+    line = Image.new("RGBA", small.size, (255, 255, 255, 0))
+    line.putalpha(ImageChops.lighter(ring, ring.filter(ImageFilter.GaussianBlur(7))))
+    save(line, f"v2/{name}-outline")
+    im = ragged(im)
+    for tag, px in BIG:
+        cut = im.resize((px, px), Image.LANCZOS)
+        save(day(cut), f"v2/day/{name}{tag}")
+        save(night(cut, 0.92), f"v2/night/{name}{tag}")
+        if not tag: pieces(name, {t: Image.open(OUT / f"v2/{t}/{name}.webp").convert("RGBA") for t in ("day", "night")})
+
+def pieces(name, lit):
+    """Things people can be behind, cut from the finished picture along towns.js."""
+    plans = json.loads(subprocess.run(["node", str(ROOT / "tools/traces.mjs")], capture_output=True, text=True, check=True).stdout)
+    plan = next(p for p in plans.values() if p["img"] == name)
+    n = lit["day"].width
+    for what, p in plan["pieces"].items():
+        big = Image.new("L", (n * 2, n * 2))
+        ImageDraw.Draw(big).polygon([(x * n * 2, y * n * 2) for x, y in p["cut"]], fill=255)
+        mask = big.resize((n, n), Image.LANCZOS).filter(ImageFilter.GaussianBlur(0.8))
+        l, t, r, b = p["box"]
+        box = (round(l * n), round(t * n), round(r * n), round(b * n))
+        for time, im in lit.items():
+            cut = im.copy()
+            cut.putalpha(ImageChops.multiply(im.getchannel("A"), mask))
+            save(cut.crop(box), f"v2/{time}/piece-{name}-{what}", 90)
+        if what == plan["hall"]:
+            solid = ImageChops.multiply(lit["day"].getchannel("A"), mask).point(lambda v: 255 if v > 110 else 0)
+            ring = ImageChops.subtract(solid.filter(ImageFilter.MaxFilter(9)), solid)
+            line = Image.new("RGBA", (n, n), (255, 226, 150, 0))
+            line.putalpha(ImageChops.lighter(ring, ring.filter(ImageFilter.GaussianBlur(6))))
+            line.crop((round((l - .02) * n), round((t - .02) * n), round((r + .02) * n), round((b + .02) * n))).save(OUT / f"v2/hall-{name}.webp", quality=88)
+
+def life():
+    """Flames, flags, hens and a dog; flames are light, so the night leaves them be."""
+    im = Image.open(SRC / "v2/life-sheet.png").convert("RGBA")
+    c = im.width // 4
+    for r, what in enumerate(("flame", "flag", "hen", "dog")):
+        for n in range(4):
+            cell = im.crop((n * c, r * c, (n + 1) * c, (r + 1) * c))
+            box = cell.getchannel("A").point(lambda v: 255 if v > 120 else 0).getbbox()
+            moved = Image.new("RGBA", cell.size)
+            x = -box[0] + c // 8 if what == "flag" else (c - box[0] - box[2]) // 2
+            moved.paste(cell, (x, int(c * 0.94) - box[3]))
+            cell = moved.resize((200, 200), Image.LANCZOS)
+            for side, pic in (("", cell), ("r", cell.transpose(Image.FLIP_LEFT_RIGHT))):
+                if what == "flame":
+                    for time in ("day", "night"): save(pic, f"v2/{time}/flame-{side}{n}", 90)
+                else:
+                    save(day(pic, 0.95), f"v2/day/{what}-{side}{n}", 90); save(night(pic, 0.86), f"v2/night/{what}-{side}{n}", 90)
+
+def folk2():
+    im = Image.open(SRC / "v2/folk-town.png").convert("RGBA")
+    c = im.width // 4
+    for r, what in enumerate(("cook", "haggle", "monk", "lady")):
+        for n in range(4):
+            cell = im.crop((n * c, r * c, (n + 1) * c, (r + 1) * c))
+            box = cell.getchannel("A").point(lambda v: 255 if v > 200 else 0).getbbox()
+            moved = Image.new("RGBA", cell.size)
+            moved.paste(cell, (c // 2 - (box[0] + box[2]) // 2, int(c * 0.94) - box[3]))
+            cell = ground_shadow(moved).resize((256, 256), Image.LANCZOS)
+            for side, pic in (("", cell), ("r", cell.transpose(Image.FLIP_LEFT_RIGHT))):
+                save(day(pic, 0.95), f"v2/day/{what}-{side}{n}", 90); save(night(pic, 0.86), f"v2/night/{what}-{side}{n}", 90)
+
+def smoke():
+    """Three soft puffs, drawn here."""
+    n = 160
+    y, x = np.mgrid[0:n, 0:n] / (n - 1) * 2 - 1
+    for look in range(3):
+        rng = np.random.default_rng(40 + look)
+        a = np.zeros((n, n))
+        for _ in range(9):
+            cx, cy, r = rng.uniform(-.38, .38), rng.uniform(-.38, .38), rng.uniform(.22, .42)
+            a = np.maximum(a, np.exp(-(((x - cx) ** 2 + (y - cy) ** 2) / r ** 2) * 1.6) * rng.uniform(.6, 1))
+        a = ndimage.gaussian_filter(a * np.clip(1.1 - np.hypot(x, y), 0, 1), 3)
+        for time, colour, k in (("day", (176, 172, 168), 150), ("night", (92, 98, 116), 130)):
+            save(Image.fromarray(np.dstack([np.full((n, n), c) for c in colour] + [a * k]).astype("uint8")), f"v2/{time}/smoke-{look}", 85)
+
 FOUR = ("walk", "work", "call", "sleep")
 BIG, SMALL = [("", 1400), ("-small", 560)], [("", 560)]
 JOBS = {
@@ -188,6 +294,8 @@ JOBS = {
     "folk-walk": (sheet, "folk-walk", ["water", "traveller", "smith", "guard"], True, 256),
     "wild-sheet": (sheet, "wild-sheet", ["crow", "cart", "pilgrim", "watchman"], False, 256),
     "props": (props, "props-sheet"), "clouds": (clouds, "cloud-banks"), "sea": (sea, "cloud-sea"), "light": (light,), "foam": (foam,),
+    **{f"v2-{n}": (plot2, n) for n in ("camp-2", "hamlet-2", "village-2", "town-2", "city-2")},
+    "v2-life": (life,), "v2-folk": (folk2,), "v2-smoke": (smoke,),
 }
 
 if __name__ == "__main__":

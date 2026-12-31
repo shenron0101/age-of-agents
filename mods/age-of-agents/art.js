@@ -20,12 +20,18 @@ export const PEOPLE = {
   traveller: { job: "chop", spot: "wood", night: "drunk" },
   smith: { job: "hammer", spot: "forge", night: "sing" },
   guard: { job: "guard", spot: "gate", night: "sit" },
+  // Only in the detailed settlements:
+  lady: { spot: "market" }, monk: { spot: "chapel" }, dog: { spot: "hall" }, watchman: { spot: "gate" },
 };
+export const CROWD = ["water", "traveller", "smith", "guard", "lady", "dog", "monk"]; // who lives in the detailed ones
+export const NEWER = new Set(["cook", "haggle", "monk", "lady", "flame", "flag", "hen", "dog", "smoke"]); // pictures in art/v2
+// Sizes in world units: the original art's giants, and the detailed set's folk who fit through doors.
+export const SIZE = { v1: { person: UNIT * PERSON, beast: (kind) => UNIT * CREATURES[kind] }, v2: { person: 23, beast: (kind) => UNIT * CREATURES[kind] * 0.5 } };
 export const SINGS = new Set(["sing", "bard", "dance", "couple", "jig", "drunk"]);
 
-export const PERIOD = { walk: 900, work: 1500, call: 1700, sleep: 4200, farm: 2200, hammer: 1300, chop: 1500, trade: 3200, drunk: 1700, sing: 2100, dance: 1300, bard: 1200, couple: 1400, jig: 1000, sit: 3400, maid: 900, crow: 560, cart: 700, pilgrim: 900, watchman: 900 };
+export const PERIOD = { walk: 900, work: 1500, call: 1700, sleep: 4200, farm: 2200, hammer: 1300, chop: 1500, trade: 3200, drunk: 1700, sing: 2100, dance: 1300, bard: 1200, couple: 1400, jig: 1000, sit: 3400, maid: 900, crow: 560, cart: 700, pilgrim: 900, watchman: 900, monk: 1100, lady: 1100, dog: 800, cook: 2600, haggle: 3800, flame: 620, flag: 1500, hen: 2800 };
 // Frames an action really uses (played there and back). Default: all four.
 export const FRAMES = {
   "dragon-walk": [0, 1, 2], "dragon-sleep": [0, 1, 2], "bear-sleep": [0, 1, 2], "tiger-sleep": [0, 1, 2], "fox-sleep": [0, 1, 2],
-  traveller: [1, 2, 3], smith: [0, 1, 2], guard: [0, 1, 3], hammer: [0, 1, 2], chop: [0, 2], sing: [0, 1, 3], couple: [1, 3], pilgrim: [2, 3], crow: [0, 1, 2],
+  traveller: [1, 2, 3], smith: [0, 1, 2], guard: [0, 1, 3], hammer: [0, 1, 2], chop: [0, 2], sing: [0, 1, 3], couple: [1, 3], pilgrim: [2, 3], crow: [0, 1, 2], monk: [0, 1, 2], lady: [0, 1, 2], dog: [0, 1, 2],
 };

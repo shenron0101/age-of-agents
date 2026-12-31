@@ -4,7 +4,9 @@ import { h_flex, v_flex } from "gpui-base";
 import { spaces, agents, panes, exec, hc, run, theme, settings, shared, setShared, layoutOptions, props, window, readTextFile, appHome, openOverlay, closeOverlay, checking, nextCommand } from "herdr";
 import { TILE, assign, invite, place, shape, hash } from "./world.js";
 import { STAGES, stageFor, measure, readGit } from "./growth.js";
-import { SETTLEMENTS, CREATURES, PEOPLE, PERSON, UNIT, SINGS, PERIOD, FRAMES } from "./art.js";
+import { SETTLEMENTS, CREATURES, PEOPLE, CROWD, NEWER, SIZE, UNIT, SINGS, PERIOD, FRAMES } from "./art.js";
+import { TOWNS } from "./towns.js";
+import { Hall, HALL, plainTerminals } from "./hall.js";
 import { flipbook, still } from "./sprite.js";
 import { Town } from "./actors.js";
 import { Wild, BEAT } from "./wild.js";
@@ -19,7 +21,8 @@ const GLIDE = 450;
 const INK = "#14110ee6", PARCHMENT = "#e4d8bd", EDGE = "#6b5a3c";
 const LIGHT = { working: "#e0a33e", blocked: "#d8452e", done: "#7fb069", idle: "#8b8f97" };
 const SAYS = { working: "at work", blocked: "needs you", done: "finished", idle: "asleep" };
-const KINDS = Object.keys(PEOPLE);
+const KINDS = Object.keys(PEOPLE).slice(0, 4);
+for (const t of Object.values(TOWNS)) t.newer = true;
 const LANTERNS = { 1: lanterns(1), 2: lanterns(2), 3: lanterns(3) };
 let fullSeen = 0; // when a full-window map last ticked: the panel's rests meanwhile
 const DUSK = 900; // the light changes behind a veil: this long down, then up
@@ -29,6 +32,7 @@ const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 export default class AgeOfAgents extends View {
   init(_props, cx) {
     if (props()?.show === "settings") { this.sub = new Panel(() => live.config ?? {}); this.sub.init(cx); return; }
+    if (props()?.show === "hall") { this.sub = new Hall(); return; }
     this.size = { width: 420, height: 800 };
     this.cam = null; // { x, y: the world point in the middle, s: px per world unit }
     this.git = live.git; // space id -> readGit() or null
@@ -52,7 +56,7 @@ export default class AgeOfAgents extends View {
     cx.timer.every(20000, (cx) => { if (this.awake()) this.refresh(cx); });
     cx.timer.every(500, (cx) => {
       if (this.full) fullSeen = Date.now();
-      if (this.awake() && this.town.tick(Date.now())) cx.notify();
+      if (this.awake()) this.stir(cx);
     });
     cx.timer.every(3000, (cx) => { if (this.awake() && this.set.lastLine && this.street()) this.listen(cx); });
     cx.timer.every(BEAT, (cx) => this.step(cx));
@@ -70,6 +74,18 @@ export default class AgeOfAgents extends View {
       }
     });
   }
+
+  // Moves the townsfolk on, and wakes again just when the next leg ends.
+  stir(cx) {
+    if (this.town.tick(Date.now())) cx.notify();
+    const wait = this.town.next - Date.now();
+    if (wait >= 480 || this.stirring) return;
+    this.stirring = true;
+    cx.timer.after(Math.max(60, wait), (cx) => { this.stirring = false; if (this.awake()) this.stir(cx); });
+  }
+
+  // How a space's settlement looks: its picture and, when detailed, its plan.
+  art(id) { const name = this.stages[id].name; return this.set.art === "v1" ? SETTLEMENTS[name] : TOWNS[name]; }
 
   awake() { return !!window()?.visible && (this.full || !this.covered()); }
   covered() { return !this.full && Date.now() - fullSeen < 1500; }
@@ -142,7 +158,7 @@ export default class AgeOfAgents extends View {
 
   step(cx) {
     const on = this.set;
-    if (!this.awake() || !this.land || this.gliding || on.motion === "still" || (!(on.rivers && on.motion === "full") && !on.travellers && !on.birds)) return;
+    if (!this.awake() || !this.land || this.gliding || on.motion === "still" || (!(on.rivers && on.motion === "full") && !on.travellers && !on.birds && !on.smoke)) return;
     const towns = {};
     for (const slot of Object.values(this.slots)) (towns[Math.floor(slot / 5)] ??= new Set()).add(slot % 5);
     this.towns = towns;
@@ -196,7 +212,7 @@ export default class AgeOfAgents extends View {
   // Keeps the view over the land, plus a margin of cloud when wandering.
   bound(margin = 110) {
     const c = this.cam, { w, h } = this.land;
-    c.s = clamp(c.s, this.farthest(), Math.max(this.cover(), this.closeUp() * 2.4));
+    c.s = clamp(c.s, this.farthest(), Math.max(this.cover(), this.closeUp() * 3.2));
     const hold = (v, half, size) => (size + margin * 2 <= half * 2 ? size / 2 : clamp(v, half - margin, size + margin - half));
     c.x = hold(c.x, this.size.width / 2 / c.s, w);
     c.y = hold(c.y, this.size.height / 2 / c.s, h);
@@ -231,7 +247,7 @@ export default class AgeOfAgents extends View {
   }
 
   visit(s, cx) {
-    this.cam = { ...this.at(s.id), s: this.closeUp() * (UNIT / SETTLEMENTS[this.stages[s.id].name].d) };
+    this.cam = { ...this.at(s.id), s: this.closeUp() * (UNIT / this.art(s.id).d) };
     this.glide(cx);
   }
 
@@ -243,29 +259,22 @@ export default class AgeOfAgents extends View {
   // ---- who is where ----
 
   gather(list, now) {
-    const home = new Map();
-    for (const s of list) for (const t of s.tabs) home.set(t.id, s.id);
-    const towns = Object.fromEntries(list.map((s) => [s.id, SETTLEMENTS[this.stages[s.id].name]]));
+    const towns = Object.fromEntries(list.map((s) => [s.id, this.art(s.id)]));
+    const ground = (id) => ({ d: towns[id].d, ...(towns[id].newer ? { plan: towns[id] } : { spots: towns[id].spots }) });
     const wanted = [];
-    const seen = new Set();
     const map = { claude: "dragon", ...this.config.creatures };
     for (const a of agents()) {
       if (!towns[a.space]) continue;
-      seen.add(a.address);
       const id = `${a.app ?? ""} ${a.program?.key ?? ""}`.toLowerCase();
       const kind = Object.entries(map).find(([k]) => id.split(/[^a-z0-9]+/).includes(k))?.[1] ?? this.config.other_creature ?? "fox";
-      wanted.push({ key: a.address, role: "agent", kind: CREATURES[kind] ? kind : "fox", status: a.status, home: a.space, spots: towns[a.space].spots, d: towns[a.space].d, pane: a.pane, title: a.title, name: a.program?.name ?? a.app });
-    }
-    for (const p of panes()) {
-      const s = home.get(p.tab);
-      if (!p.terminal || seen.has(p.terminal) || p.status || !towns[s]) continue;
-      wanted.push({ key: p.terminal, role: "person", kind: KINDS[hash(p.terminal) % 4], status: "idle", busy: !p.program?.shell, home: s, spots: towns[s].spots, d: towns[s].d, pane: p.pane, title: p.title, name: p.program?.name });
+      wanted.push({ key: a.address, role: "agent", kind: CREATURES[kind] ? kind : "fox", status: a.status, home: a.space, ...ground(a.space), size: this.beast(CREATURES[kind] ? kind : "fox"), pane: a.pane, title: a.title, name: a.program?.name ?? a.app });
     }
     let extra = this.set.folk;
     for (const s of list) {
-      const n = Math.min(extra, Math.round([1, 2, 4, 4, 4][STAGES.indexOf(this.stages[s.id].name)] * Math.max(1, this.set.folk / 14)));
+      const n = Math.min(extra, Math.round((towns[s.id].newer ? [3, 4, 6, 8, 11] : [1, 2, 4, 4, 4])[STAGES.indexOf(this.stages[s.id].name)] * Math.max(1, this.set.folk / 14)));
       extra -= n;
-      for (let i = 0; i < n; i++) wanted.push({ key: `folk-${s.id}-${i}`, role: "person", kind: KINDS[(hash(s.id) + i) % 4], status: "idle", home: s.id, spots: towns[s.id].spots, d: towns[s.id].d });
+      for (let i = 0; i < n; i++) wanted.push({ key: `folk-${s.id}-${i}`, role: "person", kind: towns[s.id].newer ? CROWD[i % CROWD.length] : KINDS[(hash(s.id) + i) % 4], status: "idle", home: s.id, ...ground(s.id), size: this.tall() });
+      if (towns[s.id].newer && this.set.folk > 0) towns[s.id].patrols.forEach((beat, i) => wanted.push({ key: `beat-${s.id}-${i}`, role: "person", kind: "guard", beat, status: "idle", home: s.id, ...ground(s.id), size: this.tall() }));
     }
     this.town.sync(wanted, now, this.time, this.set);
   }
@@ -296,7 +305,7 @@ export default class AgeOfAgents extends View {
     return false;
   }
 
-  lit(name) { return `${ART}${this.time}/${name}.webp`; }
+  lit(name) { return `${ART}${NEWER.has(name.split("-")[0]) ? "v2/" : ""}${this.time}/${name}.webp`; }
 
   // A picture standing in the world, from its top left corner.
   prop(id, x, y, w, h, path) {
@@ -321,14 +330,14 @@ export default class AgeOfAgents extends View {
   }
 
   // Sizes in world units, as set in the panel.
-  tall() { return UNIT * PERSON * this.set.persons / 100; }
-  beast(kind) { return UNIT * CREATURES[kind] * this.set.animals / 100; }
+  tall() { return SIZE[this.set.art].person * this.set.persons / 100; }
+  beast(kind) { return SIZE[this.set.art].beast(kind) * this.set.animals / 100; }
 
-  puppet(id, name, act, left, frozen) {
+  puppet(id, name, act, left, frozen, frame) {
     const side = left ? "" : "r", frames = FRAMES[name] ?? [0, 1, 2, 3];
     const paths = frames.map((k) => this.lit(`${name}-${side}${k}`));
     const calm = this.set.motion === "still" || (this.set.motion === "calm" && !/^(dragon|bear|tiger|fox)-/.test(name));
-    return frozen || calm ? still(paths[1], `${id}-still${side}${this.time}`) : flipbook(`${id}-${name}${side}${this.time}`, paths, PERIOD[act] ?? PERIOD.walk);
+    return frozen || calm ? still(frame === undefined ? paths[1] : this.lit(`${name}-${side}${frame}`), `${id}-still${side}${this.time}`) : flipbook(`${id}-${name}${side}${this.time}`, paths, PERIOD[act] ?? PERIOD.walk);
   }
 
   // Two notes bobbing over somebody's head, out of step with each other.
@@ -366,7 +375,7 @@ export default class AgeOfAgents extends View {
       if (!seen(x, y, INN)) continue;
       if (night) world.child(this.prop(`inn-glow-${id}`, x - INN * 0.85, y - INN * 0.75, INN * 1.7, INN * 1.7, `${ART}glow.webp`).opacity(0.75));
       world.child(this.jest(this.prop(`inn-${id}`, x - INN / 2, y - INN / 2, INN, INN, this.lit("tavern-1")), x, y - INN * 0.25));
-      if (night && on.revelry && this.tall() * z > 13 && this.thrift < 2 && this.spare()) for (const r of this.wild.revellers(t, name)) {
+      if (night && on.revelry && this.tall() * z > 10 && this.thrift < 2 && this.spare()) for (const r of this.wild.revellers(t, name)) {
         const size = this.tall(), px = size * z;
         world.child(this.jest(div().id(`rev-${r.id}-${this.epoch}`).absolute().left((r.x - size / 2) * z).top((r.y - size * 0.82) * z).size(px), r.x, r.y - size)
           .child(this.puppet(`rev-${r.id}`, r.act, r.act, r.left)).children(SINGS.has(r.act) && px > 14 ? this.notes(`rev-${r.id}`, px) : []));
@@ -408,15 +417,15 @@ export default class AgeOfAgents extends View {
   }
 
   settlement(s, active) {
-    const art = SETTLEMENTS[this.stages[s.id].name], at = this.at(s.id), z = this.cam.s;
+    const art = this.art(s.id), at = this.at(s.id), z = this.cam.s, from = art.newer ? "v2/" : "";
     const d = art.d * z, hovered = this.hover === s.id;
     const move = { duration: this.gliding ? GLIDE : 0, easing: "ease-in-out" };
     const box = (el, path) => el.child(image(ART + path).id(`img-${s.id}-${path}`).size_full());
     return div().id(`town-${s.id}`).absolute().left(at.x * z - d / 2).top(at.y * z - d / 2).w(d).h(d)
       .transition("left", move).transition("top", move).transition("width", move).transition("height", move)
-      .child(box(div().absolute().inset_0(), `${this.time}/${art.img}${d > 420 ? "" : "-small"}.webp`))
-      .when(this.stages[s.id].info?.dirty, (el) => el.child(box(div().id(`works-${s.id}`).absolute().left(d * 0.73).top(d * 0.36).size(d * 0.15), `${this.time}/scaffold.webp`)))
-      .child(box(div().id(`ring-${s.id}`).absolute().inset_0().opacity(hovered ? 1 : active ? 0.32 : 0).transition("opacity", 140), `${art.img}-outline.webp`))
+      .child(box(div().absolute().inset_0(), `${from}${this.time}/${art.img}${d > 420 ? "" : "-small"}.webp`))
+      .when(this.stages[s.id].info?.dirty, (el) => el.child(box(div().id(`works-${s.id}`).absolute().left(d * ((art.works?.[0] ?? 0.805) - 0.075)).top(d * ((art.works?.[1] ?? 0.51) - 0.15)).size(d * 0.15), `${this.time}/scaffold.webp`)))
+      .child(box(div().id(`ring-${s.id}`).absolute().inset_0().opacity(hovered ? 1 : active ? 0.32 : 0).transition("opacity", 140), `${from}${art.img}-outline.webp`))
       .child(div().id(`hit-${s.id}`).absolute().left(d * 0.08).top(d * 0.16).w(d * 0.84).h(d * 0.7).cursor_pointer()
         .on_hover((on, cx) => { this.hover = on ? s.id : this.hover === s.id ? null : this.hover; cx.notify(); })
         .on_click((_e, cx) => {
@@ -424,11 +433,90 @@ export default class AgeOfAgents extends View {
           run("space.select", { id: s.id });
           this.visit(s, cx);
           this.tell({ x: at.x, y: at.y - art.d * 0.2 }, cx);
-        }));
+        }))
+      .child(this.hallDoor(s, art, d));
+  }
+
+  // The campfire or hall: a click shows the ordinary terminals of the space.
+  hallDoor(s, art, d) {
+    const [l, t, r, b] = art.newer ? art.pieces[art.hall].box : [art.spots.hall[0] - 0.09, art.spots.hall[1] - 0.16, art.spots.hall[0] + 0.09, art.spots.hall[1] + 0.03];
+    const el = div().id(`hall-${s.id}`).absolute().left(l * d).top(t * d).w((r - l) * d).h((b - t) * d).cursor_pointer()
+      .on_hover((on, cx) => { this.hallHover = on ? s.id : this.hallHover === s.id ? null : this.hallHover; if (on) this.hover = s.id; cx.notify(); })
+      .on_click((_e, cx) => { if (this.dragged) return; cx.stop_propagation(); this.openHall(s.id); });
+    if (art.newer) el.child(div().absolute().left(-0.02 * d).top(-0.02 * d).w((r - l + 0.04) * d).h((b - t + 0.04) * d).id(`hall-ring-${s.id}`).opacity(this.hallHover === s.id ? 1 : 0).transition("opacity", 140)
+      .child(image(`${ART}v2/hall-${art.img}.webp`).id(`hall-img-${s.id}-${art.img}`).size_full()));
+    return el;
+  }
+
+  openHall(id) { openOverlay({ mod: "age-of-agents", kind: "popup", frame: "none", ...HALL, props: { show: "hall", space: id }, at: "pointer" }); }
+
+  // How many terminals wait at the hall.
+  badge(s) {
+    const art = this.art(s.id), at = this.at(s.id), z = this.cam.s, n = plainTerminals(s).length, [x, y] = art.badge ?? [art.spots.hall[0], art.spots.hall[1] - 0.16];
+    if (!n || art.d * z < 130) return null;
+    const lit = this.hallHover === s.id;
+    return h_flex().id(`badge-${s.id}`).absolute().left((at.x + (x - 0.5) * art.d) * z - 20).top((at.y + (y - 0.5) * art.d) * z - 20).w(40).justify_center().cursor_pointer()
+      .on_hover((on, cx) => { this.hallHover = on ? s.id : null; cx.notify(); })
+      .on_click((_e, cx) => { if (this.dragged) return; cx.stop_propagation(); this.openHall(s.id); })
+      .child(div().px(5).py(1).rounded(4).bg("#0d0a07").border(1).border_color(lit ? "#ffcc5e" : EDGE).text_size(10).font_semibold().text_color(lit ? "#ffcc5e" : PARCHMENT).child(`›_ ${n}`));
+  }
+
+  // Moving parts painted over a detailed settlement: flames, flags, hens,
+  // water, smoke, and people who stay at their work.
+  life(world, s) {
+    const art = this.art(s.id), at = this.at(s.id), z = this.cam.s, d = art.d, on = this.set;
+    if (!art.newer || on.motion !== "full" || this.thrift > 1 || d * z < 150) return;
+    const X = (x) => (at.x + (x - 0.5) * d) * z, Y = (y) => (at.y + (y - 0.5) * d) * z, close = d * z > 330, night = this.time === "night";
+    const stage = (id, x, y, px, name, left) => div().id(`${id}-${this.epoch}`).absolute().left(X(x) - px / 2).top(Y(y) - px * 0.94).size(px).child(this.puppet(id, name, name, left));
+    if (on.smoke) {
+      art.flames.forEach(([x, y, size], i) => { const px = size * 1.45 * d * z; if (px > 7 && this.spare()) world.child(stage(`flame-${s.id}-${i}`, x, y, px, "flame", i % 2 === 0)); });
+      art.flags.forEach(([x, y, size, left, tip], i) => {
+        const px = size * 1.5 * d * z;
+        if (px < 8 || (!close && i > 2) || !this.spare()) return;
+        // The pole stands an eighth in from the picture's edge.
+        world.child(div().id(`flag-${s.id}-${i}-${this.epoch}`).absolute().left(X(x) - px * (left ? 0.865 : 0.135)).top(Y(y) - px * (tip ? 0.94 : 0.25)).size(px).child(this.puppet(`flag-${s.id}-${i}`, "flag", "flag", !left)));
+      });
+      if (this.thrift === 0) art.smoke.slice(0, close ? 5 : 2).forEach(([x, y, size], i) => {
+        for (let k = 0; k < 4; k++) {
+          if (!this.spare()) return;
+          const n = this.wild.beat - k, h = hash(`${s.id}${i}${n}`), wide = size * d * (0.7 + k * 0.45);
+          world.child(this.carried(`smoke-${s.id}-${i}-${n}`, at.x + (x - 0.5 + k * size * 0.22) * d, at.y + (y - 0.5 - k * size * 0.75) * d, wide)
+            .opacity([0, 0.75, 0.45, 0][k]).transition("opacity", { duration: BEAT, easing: "linear" }).child(image(this.lit(`smoke-${h % 3}`)).id(`puff-${s.id}-${i}-${n}-${this.time}`).size_full()));
+        }
+      });
+      if (art.water && close) for (let i = 0; i < 6; i++) {
+        const [x, y, size] = art.water, px = Math.max(1.5, d * z * 0.004);
+        world.child(div().id(`drop-${s.id}-${i}-${this.epoch}`).absolute().left(X(x + (i - 2.5) * size * 0.16)).size(px).rounded(px).bg("#cfe6f5")
+          .loop("top", { from: Y(y - size * (0.55 - Math.abs(i - 2.5) * 0.1)), to: Y(y + size * 0.25), period: 700 + i * 90 }).loop("opacity", { from: 0.9, to: 0.2, period: 700 + i * 90 }));
+      }
+    }
+    if (!close || on.folk === 0) return;
+    const jest = (el, x, y) => this.jest(el, at.x + (x - 0.5) * d, at.y + (y - 0.5) * d - this.tall());
+    if (!night) art.hens.forEach(([x, y], i) => { if (this.spare()) world.child(jest(stage(`hen-${s.id}-${i}`, x, y, this.tall() * 0.42 * z, "hen", i % 2 === 0), x, y)); });
+    if (art.cook) world.child(jest(stage(`cook-${s.id}`, ...art.cook, this.tall() * z, "cook", true), ...art.cook));
+    if (art.haggle && !night) world.child(jest(stage(`haggle-${s.id}`, ...art.haggle, this.tall() * 1.1 * z, "haggle", true), ...art.haggle));
+  }
+
+  // People of one settlement from back to front, with the pieces of the
+  // picture they are behind laid over them.
+  crowd(world, s, folk, now) {
+    const art = this.art(s.id), at = this.at(s.id), z = this.cam.s, d = art.d * z, items = [], over = {};
+    for (const p of folk) {
+      const y = this.town.position(p, now).y;
+      items.push({ y, p });
+      if (art.newer) for (const n of this.town.behind(p, now)) over[n] = Math.max(over[n] ?? 0, y);
+    }
+    for (const [n, y] of Object.entries(over)) items.push({ y: y + 1e-5, n });
+    for (const { p, n } of items.sort((a, b) => a.y - b.y)) {
+      if (p) { if (p.want.role === "agent" || this.spare()) world.child(this.person(p, now)); continue; }
+      const [l, t, r, b] = art.pieces[n].box;
+      world.child(div().id(`cover-${s.id}-${n}`).absolute().left(at.x * z - d / 2 + l * d).top(at.y * z - d / 2 + t * d).w((r - l) * d).h((b - t) * d)
+        .child(image(`${ART}v2/${this.time}/piece-${art.img}-${n}.webp`).id(`cover-${s.id}-${art.img}-${n}-${this.time}`).size_full()));
+    }
   }
 
   label(s, active) {
-    const st = this.stages[s.id], art = SETTLEMENTS[st.name], at = this.at(s.id), z = this.cam.s;
+    const st = this.stages[s.id], art = this.art(s.id), at = this.at(s.id), z = this.cam.s;
     const wide = 190, detail = this.hover === s.id || this.street();
     const about = st.info ? `${st.info.branch} · ${st.count} commit${st.count === 1 ? "" : "s"}${st.info.dirty ? ` · ${st.info.dirty} changed` : ""}` : "no git repository";
     return v_flex().id(`label-${s.id}`).absolute().left(at.x * z - wide / 2).top((at.y + art.d * 0.36) * z).w(wide).items_center()
@@ -441,7 +529,7 @@ export default class AgeOfAgents extends View {
 
   person(p, now) {
     const w = p.want, at = this.at(w.home), z = this.cam.s;
-    const px = (w.role === "agent" ? this.beast(w.kind) : this.tall()) * z;
+    const px = w.size * (w.kind === "dog" ? 0.62 : 1) * z;
     const here = this.snap ? this.town.position(p, now) : p.to;
     const X = (at.x + (here.x - 0.5) * w.d) * z, Y = (at.y + (here.y - 0.5) * w.d) * z;
     const look = this.town.look(p);
@@ -450,7 +538,7 @@ export default class AgeOfAgents extends View {
     if (p.moving && !this.snap) { if (p.leg?.t0 !== p.t0 || p.leg.epoch !== this.epoch) p.leg = { t0: p.t0, epoch: this.epoch, move }; }
     const el = div().id(id).absolute().w(px).h(px).left(X - px / 2).top(Y - px * 0.82)
       .transition("left", p.leg && p.moving && !this.snap ? p.leg.move : move).transition("top", p.leg && p.moving && !this.snap ? p.leg.move : move)
-      .child(this.puppet(id, look.name, look.act, p.left, look.still));
+      .child(this.puppet(id, look.name, look.act, p.left, look.still, look.frame));
     if (SINGS.has(look.name) && px > 14) el.children(this.notes(id, px));
     el.cursor_pointer().on_click((_e, cx) => {
       if (this.dragged) return;
@@ -459,7 +547,7 @@ export default class AgeOfAgents extends View {
       this.tell({ x: at.x + (spot.x - 0.5) * w.d, y: at.y + (spot.y - 0.5) * w.d - px / z }, cx);
       if (!w.pane) return;
       run("space.select", { id: w.home });
-      run(w.role === "agent" ? "agent.focus" : "pane.focus", { terminal: w.key });
+      run("agent.focus", { terminal: w.key });
     });
     const close = this.street();
     const line = p.say ?? (close && this.set.lastLine && w.role === "agent" ? this.lines[w.key] : null);
@@ -525,7 +613,6 @@ export default class AgeOfAgents extends View {
     this.bubbles = [];
     const byDepth = [...list].sort((a, b) => this.at(a.id).y - this.at(b.id).y);
     const near = new Set(list.filter(inView).map((s) => s.id));
-    const folk = this.gliding ? [] : [...this.town.people.values()].filter((p) => near.has(p.home)).sort((a, b) => a.to.y - b.to.y);
 
     const world = div().id("world").absolute().left(W / 2 - this.cam.x * z).top(H / 2 - this.cam.y * z).w(land.w * z).h(land.h * z)
       .transition("left", move).transition("top", move);
@@ -536,13 +623,17 @@ export default class AgeOfAgents extends View {
     if (!this.gliding) this.outdoors(world, tiles, seen);
     for (const s of byDepth) world.child(this.settlement(s, s.active));
     if (!this.gliding) this.travellers(world, seen);
-    for (const p of folk) if (p.want.role === "agent" || this.spare()) world.child(this.person(p, now));
+    if (!this.gliding) for (const s of byDepth) if (near.has(s.id)) {
+      this.life(world, s);
+      this.crowd(world, s, [...this.town.people.values()].filter((p) => p.home === s.id), now);
+    }
     for (const c of this.clouds(land)) {
       if (Math.abs(c.x - this.cam.x) * z > W / 2 + c.w * z || Math.abs(c.y - this.cam.y) * z > H / 2 + c.w * z) continue;
       const bank = this.prop(`cloud-${c.id}`, c.x - c.w / 2, c.y - c.h / 2, c.w, c.h, this.lit(`cloud-${c.art}`));
       world.child(bank);
     }
     if (!this.gliding) for (const s of byDepth) if (this.set.labels === "always" || this.hover === s.id) world.child(this.label(s, s.active));
+    if (!this.gliding) for (const s of byDepth) if (near.has(s.id)) { const b = this.badge(s); if (b) world.child(b); }
     const sea = Math.max(W, H);
     for (const [id, leg] of this.trail ?? []) if (leg.seen < this.wild.beat - 2) this.trail.delete(id);
 
