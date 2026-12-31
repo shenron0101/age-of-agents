@@ -112,3 +112,40 @@ assert.ok(flocks > 40 && flocks < 160, String(flocks));
 const f0 = wild.foam(tileAt(0, 1)); wild.beat++; const f1 = wild.foam(tileAt(0, 1));
 assert.equal(f1[5].id, f0[4].id); // carried one step downstream
 console.log("living world ok:", [...looks].length, "looks,", [...kinds].join(" "));
+// ---- settings ----
+import { readFileSync } from "node:fs";
+import { GROUPS, ITEMS, COUNTS, PRESETS, defaults, resolve, setLimit, preset, without } from "../mods/age-of-agents/settings.js";
+const config = JSON.parse(readFileSync("mods/age-of-agents/config.json", "utf8"));
+const usual = defaults(config, {});
+for (const k of ["branch", "total", "month"]) assert.deepEqual(usual.limits[k], config.thresholds[k]);
+assert.deepEqual([usual.dayFrom, usual.dayTo, usual.folk, usual.rivers, usual.birds, usual.travellers, usual.revelry], [...config.day_hours, config.max_ambient, config.rivers, config.birds, config.travellers, config.revelry]);
+assert.deepEqual(Object.keys(ITEMS).sort(), Object.keys(usual).sort());
+assert.deepEqual(resolve(config, {}, null), usual);
+assert.equal(resolve(config, { growth: "month" }, null).growth, "month");
+assert.equal(resolve(config, { growth: "month" }, { growth: "total" }).growth, "total");
+const junk = Object.fromEntries(Object.keys(ITEMS).map((k) => [k, { nonsense: 1 }]));
+assert.deepEqual(resolve(config, {}, junk), usual);
+for (const bad of [null, 5, "x", [], { limits: { total: [0, "a"] } }, { flock: NaN }]) assert.deepEqual(resolve(config, {}, bad), usual);
+assert.equal(resolve(config, {}, { flock: 999 }).flock, 10);
+const night = resolve(config, {}, { dayFrom: 20, dayTo: 5 }); assert.ok(night.dayTo > night.dayFrom);
+const up = (l) => l[0] === 0 && l.every((n, i) => !i || n > l[i - 1]);
+for (const k of COUNTS) {
+  assert.ok(up(usual.limits[k]));
+  for (const p of Object.keys(PRESETS)) assert.ok(up(preset(p, usual.limits[k])));
+  for (let i = 1; i < 5; i++) for (const n of [0, 1, 3, 7, 60, 5000, 1e9, NaN]) assert.ok(up(setLimit(usual.limits[k], i, n)), `${k} ${i} ${n}`);
+}
+assert.equal(setLimit([0, 1, 4, 7, 10], 2, 50)[2], 50);
+assert.deepEqual(without({ birds: false, jokes: false }, "world"), { jokes: false });
+assert.equal(new Set(GROUPS.map((g) => g.id)).size, GROUPS.length);
+// ways of counting: old, foreign and merge commits
+const cwd2 = mkdtempSync(join(tmpdir(), "aoa-")), days = (n) => new Date(Date.now() - n * 864e5).toISOString();
+const as = (who, date, ...a) => new Promise((ok) => execFile("git", ["-c", `user.name=${who}`, "-c", `user.email=${who}@example.invalid`, "-c", "commit.gpgsign=false", ...a], { cwd: cwd2, env: { ...process.env, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date } }, (e, out) => ok(out)));
+await as("me", days(0), "init", "-q", "-b", "main"); await as("me", days(0), "config", "user.email", "me@example.invalid");
+for (const [who, age] of [["me", 200], ["you", 60], ["me", 20], ["you", 3]]) await as(who, days(age), "commit", "-q", "--allow-empty", "-m", "x");
+await as("me", days(2), "switch", "-q", "-c", "side"); await as("me", days(2), "commit", "-q", "--allow-empty", "-m", "s");
+await as("me", days(1), "switch", "-q", "main"); await as("me", days(1), "merge", "-q", "--no-ff", "-m", "m", "side");
+const tell = async (o) => { const i = await readGit(exec, cwd2, null, null, o); return COUNTS.slice(1).map((k) => measure(i, k).count); };
+assert.deepEqual(await tell(), [6, 3, 4, 5]);
+assert.deepEqual(await tell({ noMerges: true }), [5, 2, 3, 4]);
+assert.deepEqual(await tell({ mine: true }), [4, 2, 3, 3]);
+console.log("settings ok");

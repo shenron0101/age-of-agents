@@ -11,16 +11,14 @@ export function stageFor(count, thresholds) {
 
 // Which count drives growth, and which thresholds it is measured against.
 export function measure(info, mode) {
-  if (mode === "total") return { kind: "total", count: info.total };
-  if (mode === "month") return { kind: "month", count: info.month };
-  if (mode === "branch") return { kind: "branch", count: info.ahead };
-  return info.onDefault ? { kind: "total", count: info.total } : { kind: "branch", count: info.ahead };
+  const kind = ["branch", "total", "week", "month", "quarter"].includes(mode) ? mode : info.onDefault ? "total" : "branch";
+  return { kind, count: (kind === "branch" ? info.ahead : info[kind]) ?? 0 };
 }
 
 const num = (r) => (r.code === 0 ? parseInt(r.stdout, 10) || 0 : 0);
 
 // Everything git says about a folder, or null when it is not a repository.
-export async function readGit(exec, cwd, on, preferred) {
+export async function readGit(exec, cwd, on, preferred, { mine = false, noMerges = false } = {}) {
   const git = (...args) => exec("git", args, { cwd, on, timeout: 15000 });
   const inside = await git("rev-parse", "--is-inside-work-tree");
   if (inside.code !== 0) return null;
@@ -32,14 +30,19 @@ export async function readGit(exec, cwd, on, preferred) {
     if ((await git("rev-parse", "-q", "--verify", `${name}^{commit}`)).code === 0) { base = name; break; }
   }
   const onDefault = !base || branch === base || `origin/${branch}` === base;
-  const [total, month, ahead, dirty] = await Promise.all([
-    git("rev-list", "--count", "HEAD"),
-    git("rev-list", "--count", "--since=30.days", "HEAD"),
-    onDefault ? Promise.resolve({ code: 0, stdout: "0" }) : git("rev-list", "--count", `${base}..HEAD`),
+  const only = noMerges ? ["--no-merges"] : [];
+  if (mine) {
+    const me = (await git("config", "user.email")).stdout.trim();
+    only.push("--fixed-strings", `--author=<${me || "nobody"}>`);
+  }
+  const count = (...what) => git("rev-list", "--count", ...only, ...what);
+  const [total, week, month, quarter, ahead, dirty] = await Promise.all([
+    count("HEAD"), count("--since=7.days", "HEAD"), count("--since=30.days", "HEAD"), count("--since=90.days", "HEAD"),
+    onDefault ? Promise.resolve({ code: 0, stdout: "0" }) : count(`${base}..HEAD`),
     git("status", "--porcelain", "--untracked-files=normal"),
   ]);
   return {
-    branch, base, onDefault, total: num(total), month: num(month), ahead: num(ahead),
+    branch, base, onDefault, total: num(total), week: num(week), month: num(month), quarter: num(quarter), ahead: num(ahead),
     dirty: dirty.code === 0 ? dirty.stdout.split("\n").filter(Boolean).length : 0,
   };
 }

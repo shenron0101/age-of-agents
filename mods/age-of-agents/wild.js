@@ -32,7 +32,7 @@ export class Wild {
   }
 
   // towns: { [tile index]: Set of occupied clearing numbers }
-  step({ land, towns, night, travellers, birds }) {
+  step({ land, towns, night, travellers, birds, every = 60, flock = 5 }) {
     this.beat++;
     const settled = land.tiles.filter((t) => t.terrain < 3 && (t.index === 0 || towns[t.index]?.size));
     this.walkers = this.walkers.filter((w) => settled.some((t) => t.index === w.tile) && w.night === night && travellers);
@@ -46,14 +46,18 @@ export class Wild {
     }
     this.walkers = this.walkers.filter((w) => !w.gone);
 
+    this.nextFlock = Math.min(this.nextFlock, this.beat + this.gap(every, 1)); // the setting was turned up
     if (this.flock) {
       if (night || this.beat > this.flock.born + 6) this.flock = null;
     } else if (birds && !night && this.beat >= this.nextFlock) {
       const left = this.random() < 0.5; // flying towards the left
-      this.flock = { id: ++this.serial, born: this.beat, left, y: 0.15 + this.random() * 0.6, drop: this.random() * 0.2 - 0.05, birds: Array.from({ length: 3 + Math.floor(this.random() * 4) }, (_, i) => ({ dx: (i % 2 ? 1 : -1) * Math.ceil(i / 2) * 26 + this.random() * 10, dy: Math.ceil(i / 2) * 17 + this.random() * 8 })) };
-      this.nextFlock = this.beat + 10 + Math.floor(this.random() * 20); // 30 to 90 seconds
+      this.flock = { id: ++this.serial, born: this.beat, left, y: 0.15 + this.random() * 0.6, drop: this.random() * 0.2 - 0.05, birds: Array.from({ length: Math.max(1, Math.round(flock * (0.6 + 0.8 * this.random()))) }, (_, i) => ({ dx: (i % 2 ? 1 : -1) * Math.ceil(i / 2) * 26 + this.random() * 10, dy: Math.ceil(i / 2) * 17 + this.random() * 8 })) };
+      this.nextFlock = this.beat + this.gap(every, this.random());
     }
   }
+
+  // Beats until the next flock: from half to one and a half times the wish.
+  gap(every, luck) { return Math.max(1, Math.round((every * 1000 / BEAT) * (0.5 + luck))); }
 
   // Where people may be heading: towns that are there, and the taverns.
   goals(tile, towns) {

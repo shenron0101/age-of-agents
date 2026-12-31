@@ -16,7 +16,8 @@ export class Town {
   pick(list) { return list[Math.floor(this.random() * list.length)]; }
 
   // wanted: [{ key, home, spots, role: "agent" | "person", kind, status, busy, d }]
-  sync(wanted, now, time) {
+  sync(wanted, now, time, set = {}) {
+    this.quiet = set.talk === false; this.still = set.motion === "still"; this.sober = set.revelry === false;
     const keys = new Set(wanted.map((w) => w.key));
     for (const key of this.people.keys()) if (!keys.has(key)) this.people.delete(key);
     const turned = this.time && this.time !== time;
@@ -38,6 +39,7 @@ export class Town {
     if (w.role === "agent") return w.status === "working" ? this.pick(FORGE) : w.status === "idle" ? "fire" : "square";
     const job = PEOPLE[w.kind].spot;
     if (w.busy) return job;
+    if (this.time === "night" && this.sober) return this.pick(["hall", "fire", "square", "gate"]);
     if (this.time === "night") return w.kind === "guard" && hash(w.key) % 2 ? this.pick(["gate", "square", "hall"]) : this.random() < 0.75 ? "inn" : this.pick(["square", "fire", "well"]);
     return this.random() < 0.6 ? job : this.pick(STROLL);
   }
@@ -62,7 +64,7 @@ export class Town {
       return { name: `${w.kind}-${act}`, act };
     }
     const who = PEOPLE[w.kind], night = this.time === "night" && !w.busy;
-    if (p.moving) return night && who.night === "drunk" ? { name: "drunk", act: "drunk" } : { name: w.kind, act: "walk" };
+    if (p.moving) return night && !this.sober && who.night === "drunk" ? { name: "drunk", act: "drunk" } : { name: w.kind, act: "walk" };
     if (night && p.place === "inn") return { name: who.night, act: who.night };
     if (!night && p.place === who.spot && who.job !== "guard") return { name: who.job, act: who.job };
     return { name: w.kind, act: "walk", still: true };
@@ -77,17 +79,17 @@ export class Town {
         Object.assign(p, { moving: false, from: p.to, say: null });
         p.rest = settled ? Infinity : now + (w.role === "agent" ? 9000 + this.random() * 25000 : p.place === "inn" || p.place === PEOPLE[w.kind].spot ? 14000 + this.random() * 26000 : 4000 + this.random() * 8000);
         // Two people resting near each other have a word.
-        if (w.role === "person" && this.random() < 0.5) {
+        if (w.role === "person" && !this.quiet && this.random() < 0.5) {
           const near = [...this.people.values()].find((q) => q !== p && q.home === p.home && q.want.role === "person" && !q.moving && Math.hypot(q.to.x - p.to.x, q.to.y - p.to.y) < 0.13);
           if (near) { p.say = this.pick(CHAT[this.time] ?? CHAT.day); p.sayUntil = now + 7000; p.left = near.to.x < p.to.x; near.left = !p.left; }
         }
         changed = true;
-      } else if (!p.moving && now >= p.rest) {
+      } else if (!p.moving && now >= p.rest && !(this.still && w.role === "person")) {
         const place = this.goal(w), to = this.spot(w, place), here = this.position(p, now);
         const far = Math.hypot(to.x - here.x, to.y - here.y);
         if (far < 0.02) { p.rest = settled ? Infinity : now + 8000; if (p.place !== place) { p.place = place; changed = true; } continue; }
         const slow = this.time === "night" && w.role === "person" ? 0.7 : 1;
-        Object.assign(p, { from: here, to, place, t0: now, dur: (far * w.d / (SPEED * slow)) * 1000, left: to.x < here.x, moving: true, say: null });
+        Object.assign(p, { from: here, to, place, t0: now, dur: this.still ? 1 : (far * w.d / (SPEED * slow)) * 1000, left: to.x < here.x, moving: true, say: null });
         changed = true;
       } else if (p.say && now > p.sayUntil) { p.say = null; changed = true; }
     }

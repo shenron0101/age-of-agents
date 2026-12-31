@@ -10,6 +10,8 @@ import { Town } from "./actors.js";
 import { Wild, BEAT } from "./wild.js";
 import { ROADS, INN, lanterns } from "./roads.js";
 import { timeOf } from "./daytime.js";
+import { resolve, live } from "./settings.js";
+import { Panel, PANEL } from "./panel.js";
 import { fresh, choose, stored, readMarket } from "./jokes.js";
 
 const ART = "mods/age-of-agents/art/";
@@ -21,25 +23,29 @@ const KINDS = Object.keys(PEOPLE);
 const LANTERNS = { 1: lanterns(1), 2: lanterns(2), 3: lanterns(3) };
 let fullSeen = 0; // when a full-window map last ticked: the panel's rests meanwhile
 const DUSK = 900; // the light changes behind a veil: this long down, then up
+const gitWish = (set) => JSON.stringify([set.base, set.mine, set.noMerges]);
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
 export default class AgeOfAgents extends View {
   init(_props, cx) {
+    if (props()?.show === "settings") { this.sub = new Panel(() => live.config ?? {}); this.sub.init(cx); return; }
     this.size = { width: 420, height: 800 };
     this.cam = null; // { x, y: the world point in the middle, s: px per world unit }
-    this.git = {}; // space id -> readGit() or null
+    this.git = live.git; // space id -> readGit() or null
     this.town = new Town();
     this.wild = new Wild();
     this.beatAt = 0;
     this.thrift = 0; // 0: everything; 1: less foam; 2: no foam or revellers; 3: no lanterns either
     this.epoch = 0; // bumped when the scale changes: walkers start afresh from where they are
-    this.config = {};
+    this.config = live.config ?? {};
+    this.set = resolve(this.config, layoutOptions(), shared("aoa.settings"));
     this.lines = {};
     this.full = !!props()?.full;
     if (checking()) return;
     cx.spawn(async (cx) => {
       try { this.config = JSON.parse(await readTextFile(`${appHome()}/mods/age-of-agents/config.json`) ?? "{}"); }
       catch (e) { console.log(`age-of-agents: config.json: ${e}`); }
+      live.config = this.config;
       await this.refresh(cx);
     });
     if (this.full) fullSeen = Date.now();
@@ -48,7 +54,7 @@ export default class AgeOfAgents extends View {
       if (this.full) fullSeen = Date.now();
       if (this.awake() && this.town.tick(Date.now())) cx.notify();
     });
-    cx.timer.every(3000, (cx) => { if (this.awake() && this.street()) this.listen(cx); });
+    cx.timer.every(3000, (cx) => { if (this.awake() && this.set.lastLine && this.street()) this.listen(cx); });
     cx.timer.every(BEAT, (cx) => this.step(cx));
     cx.spawn(async (cx) => {
       for (;;) {
@@ -58,6 +64,7 @@ export default class AgeOfAgents extends View {
         if (c === "home") { this.goHome(); this.glide(cx); }
         if (c === "far") { this.goFar(); this.glide(cx); }
         if (c === "light") this.flipTime(cx);
+        if (c === "settings") this.openSettings();
         if (c === "joke") this.tell(this.cam, cx);
         if (c === "visit") { const s = spaces().find((x) => x.active); if (s) this.visit(s, cx); }
       }
@@ -77,15 +84,18 @@ export default class AgeOfAgents extends View {
   async refresh(cx) {
     if (this.busy) return;
     this.busy = true;
+    const want = this.set, asked = gitWish(want);
     try {
       for (const s of spaces()) {
         const cwd = this.folder(s);
         if (!cwd) { this.git[s.id] = null; continue; }
-        try { this.git[s.id] = await readGit(exec, cwd, s.machine, this.config.default_branch); }
+        try { this.git[s.id] = await readGit(exec, cwd, s.machine, want.base || null, want); }
         catch { /* the machine is away: keep what was known */ }
       }
     } finally { this.busy = false; }
+    this.askedGit = asked;
     cx.notify();
+    if (gitWish(this.set) !== asked) await this.refresh(cx); // changed meanwhile
   }
 
   // The last line each visible agent wrote, for the street-level bubbles.
@@ -108,19 +118,19 @@ export default class AgeOfAgents extends View {
   stage(s) {
     const info = this.git[s.id];
     if (!info) return { name: "camp", count: 0, info: null };
-    const m = measure(info, layoutOptions().growth ?? "smart");
-    const limits = this.config.thresholds?.[m.kind] ?? [0, 1, 4, 7, 10];
+    const m = measure(info, this.set.growth);
+    const limits = this.set.limits[m.kind];
     return { name: STAGES[stageFor(m.count, limits)], count: m.count, kind: m.kind, info };
   }
 
   // ---- day and night, and the world outside the towns ----
 
-  wantedTime(pressed = shared("aoa.time")) { return timeOf(layoutOptions().time ?? "auto", pressed, new Date(), this.config.day_hours); }
+  wantedTime(pressed = shared("aoa.time")) { return timeOf(this.set.time, pressed, new Date(), [this.set.dayFrom, this.set.dayTo]); }
 
   // The button turns the light over; back where the clock is, the clock rules again.
   flipTime(cx) {
     const time = this.time === "day" ? "night" : "day";
-    setShared("aoa.time", this.wantedTime(null) === time ? null : { over: layoutOptions().time ?? "auto", time });
+    setShared("aoa.time", this.wantedTime(null) === time ? null : { over: this.set.time, time });
     cx.notify();
   }
 
@@ -131,12 +141,12 @@ export default class AgeOfAgents extends View {
   }
 
   step(cx) {
-    const on = this.config;
-    if (!this.awake() || !this.land || this.gliding || (on.rivers === false && on.travellers === false && on.birds === false)) return;
+    const on = this.set;
+    if (!this.awake() || !this.land || this.gliding || on.motion === "still" || (!(on.rivers && on.motion === "full") && !on.travellers && !on.birds)) return;
     const towns = {};
     for (const slot of Object.values(this.slots)) (towns[Math.floor(slot / 5)] ??= new Set()).add(slot % 5);
     this.towns = towns;
-    this.wild.step({ land: this.land, towns, night: this.time === "night", travellers: on.travellers !== false, birds: on.birds !== false });
+    this.wild.step({ land: this.land, towns, night: this.time === "night", travellers: on.travellers, birds: on.birds, every: on.birdEvery, flock: on.flock });
     this.beatAt = Date.now();
     cx.notify();
   }
@@ -146,20 +156,22 @@ export default class AgeOfAgents extends View {
   // A new one at a point of the world. Live market first; the stored hundred
   // when it doesn't answer within two seconds.
   tell(point, cx) {
+    if (!this.set.jokes) return;
+    const on = this.set;
     const mine = (this.jokeId = (this.jokeId ?? 0) + 1), at = { x: point.x, y: point.y };
     cx.spawn(async (cx) => {
       const now = Date.now();
-      if (!this.asking && now - (this.askedAt ?? 0) > (this.market ? 300000 : 60000)) {
+      if (on.market === "live" && !this.asking && now - (this.askedAt ?? 0) > (this.market ? 300000 : 60000)) {
         this.askedAt = now;
         this.asking = readMarket(fetch).then((m) => { this.market = m; }, () => { this.market = null; }).finally(() => { this.asking = null; });
       }
       if (this.asking) await Promise.race([this.asking, new Promise((done) => cx.timer.after(2000, done))]);
       if (mine !== this.jokeId) return;
-      const { text, heard } = choose(this.market && !this.asking ? fresh(this.market) : stored(), shared("aoa.heard") ?? []);
+      const { text, heard } = choose(on.market === "live" && this.market && !this.asking ? fresh(this.market) : stored(), shared("aoa.heard") ?? []);
       setShared("aoa.heard", heard);
       this.joke = { ...at, text, id: mine };
       cx.notify();
-      cx.timer.after(8000, (cx) => { if (this.joke?.id === mine) { this.joke = null; cx.notify(); } });
+      cx.timer.after(on.jokeSecs * 1000, (cx) => { if (this.joke?.id === mine) { this.joke = null; cx.notify(); } });
     });
   }
 
@@ -249,13 +261,13 @@ export default class AgeOfAgents extends View {
       if (!p.terminal || seen.has(p.terminal) || p.status || !towns[s]) continue;
       wanted.push({ key: p.terminal, role: "person", kind: KINDS[hash(p.terminal) % 4], status: "idle", busy: !p.program?.shell, home: s, spots: towns[s].spots, d: towns[s].d, pane: p.pane, title: p.title, name: p.program?.name });
     }
-    let extra = this.config.max_ambient ?? 14;
+    let extra = this.set.folk;
     for (const s of list) {
-      const n = Math.min(extra, [1, 2, 4, 4, 4][STAGES.indexOf(this.stages[s.id].name)]);
+      const n = Math.min(extra, Math.round([1, 2, 4, 4, 4][STAGES.indexOf(this.stages[s.id].name)] * Math.max(1, this.set.folk / 14)));
       extra -= n;
       for (let i = 0; i < n; i++) wanted.push({ key: `folk-${s.id}-${i}`, role: "person", kind: KINDS[(hash(s.id) + i) % 4], status: "idle", home: s.id, spots: towns[s.id].spots, d: towns[s.id].d });
     }
-    this.town.sync(wanted, now, this.time);
+    this.town.sync(wanted, now, this.time, this.set);
   }
 
   // ---- drawing ----
@@ -308,14 +320,20 @@ export default class AgeOfAgents extends View {
       .transition("left", move).transition("top", move);
   }
 
+  // Sizes in world units, as set in the panel.
+  tall() { return UNIT * PERSON * this.set.persons / 100; }
+  beast(kind) { return UNIT * CREATURES[kind] * this.set.animals / 100; }
+
   puppet(id, name, act, left, frozen) {
     const side = left ? "" : "r", frames = FRAMES[name] ?? [0, 1, 2, 3];
     const paths = frames.map((k) => this.lit(`${name}-${side}${k}`));
-    return frozen ? still(paths[1], `${id}-still${side}${this.time}`) : flipbook(`${id}-${name}${side}${this.time}`, paths, PERIOD[act] ?? PERIOD.walk);
+    const calm = this.set.motion === "still" || (this.set.motion === "calm" && !/^(dragon|bear|tiger|fox)-/.test(name));
+    return frozen || calm ? still(paths[1], `${id}-still${side}${this.time}`) : flipbook(`${id}-${name}${side}${this.time}`, paths, PERIOD[act] ?? PERIOD.walk);
   }
 
   // Two notes bobbing over somebody's head, out of step with each other.
   notes(id, px) {
+    if (!this.set.notes || this.set.motion !== "full") return [];
     const h = hash(id), size = clamp(px * 0.3, 8, 22);
     return ["♪", "♫"].map((note, i) => div().id(`${id}-note${i}`).absolute().left(px * (i ? 0.66 : 0.2)).top(-px * 0.1).text_size(size).text_color(i ? "#f0c66e" : "#e8dcc0")
       .loop("top", { from: px * 0.12, to: -px * 0.32, period: 2300 + (h % 5) * 170 + i * 640 }).loop("opacity", { from: 1.3, to: -0.3, period: 2300 + (h % 5) * 170 + i * 640 }).child(note));
@@ -327,19 +345,19 @@ export default class AgeOfAgents extends View {
   }
 
   outdoors(world, tiles, seen) {
-    const night = this.time === "night", on = this.config, z = this.cam.s;
-    if (on.rivers !== false) for (const t of tiles) for (const f of this.wild.foam(t)) {
+    const night = this.time === "night", on = this.set, z = this.cam.s;
+    if (on.rivers && on.motion === "full") for (const t of tiles) for (const f of this.wild.foam(t)) {
       if (!seen(f.x, f.y, 90) || ((z < 0.45 || this.thrift) && f.look > 0)) continue;
       if (this.thrift > 1 || !this.spare()) break;
       world.child(this.carried(`foam-${f.id}`, f.x, f.y, f.size).opacity(f.end ? 0 : 0.85).transition("opacity", { duration: BEAT, easing: "linear" })
         .child(image(this.lit(`foam-${f.look}-${f.angle}`)).id(`foam-${f.id}-${f.angle}${this.time}`).size_full()));
     }
     const posts = [];
-    if (this.thrift < 3) for (const t of tiles) LANTERNS[t.terrain].forEach(([lx, y], i) => { const at = { id: `${t.index}-${i}`, x: t.x + (t.flip ? TILE.w - lx : lx), y: t.y + y }; if (seen(at.x, at.y, 60)) posts.push(at); });
+    if (on.lanterns && this.thrift < 3) for (const t of tiles) LANTERNS[t.terrain].forEach(([lx, y], i) => { const at = { id: `${t.index}-${i}`, x: t.x + (t.flip ? TILE.w - lx : lx), y: t.y + y }; if (seen(at.x, at.y, 60)) posts.push(at); });
     if (night) for (const p of posts) {
       if (!this.spare()) break;
       const el = this.prop(`pool-${p.id}`, p.x - 62, p.y - 62, 124, 124, `${ART}pool.webp`);
-      if (on.revelry !== false) el.loop("opacity", { from: 0.62, to: 1, period: 900 + (hash(p.id) % 9) * 210 });
+      if (on.motion === "full") el.loop("opacity", { from: 0.62, to: 1, period: 900 + (hash(p.id) % 9) * 210 });
       world.child(el);
     }
     for (const p of posts) if (this.spare()) world.child(this.prop(`lantern-${p.id}`, p.x - 19, p.y - 37, 38, 38, this.lit(night ? "lantern-on" : "lantern-off")));
@@ -348,8 +366,8 @@ export default class AgeOfAgents extends View {
       if (!seen(x, y, INN)) continue;
       if (night) world.child(this.prop(`inn-glow-${id}`, x - INN * 0.85, y - INN * 0.75, INN * 1.7, INN * 1.7, `${ART}glow.webp`).opacity(0.75));
       world.child(this.jest(this.prop(`inn-${id}`, x - INN / 2, y - INN / 2, INN, INN, this.lit("tavern-1")), x, y - INN * 0.25));
-      if (night && on.revelry !== false && UNIT * PERSON * z > 13 && this.thrift < 2 && this.spare()) for (const r of this.wild.revellers(t, name)) {
-        const size = UNIT * PERSON, px = size * z;
+      if (night && on.revelry && this.tall() * z > 13 && this.thrift < 2 && this.spare()) for (const r of this.wild.revellers(t, name)) {
+        const size = this.tall(), px = size * z;
         world.child(this.jest(div().id(`rev-${r.id}-${this.epoch}`).absolute().left((r.x - size / 2) * z).top((r.y - size * 0.82) * z).size(px), r.x, r.y - size)
           .child(this.puppet(`rev-${r.id}`, r.act, r.act, r.left)).children(SINGS.has(r.act) && px > 14 ? this.notes(`rev-${r.id}`, px) : []));
       }
@@ -358,7 +376,7 @@ export default class AgeOfAgents extends View {
 
   travellers(world, seen) {
     for (const w of this.wild.walkers) {
-      const [lx, ly] = w.line[w.i], x = w.x + lx, y = w.y + ly, size = UNIT * PERSON * (w.kind === "cart" ? 2 : 1);
+      const [lx, ly] = w.line[w.i], x = w.x + lx, y = w.y + ly, size = this.tall() * (w.kind === "cart" ? 2 : 1);
       if (!seen(x, y, 120) || !this.spare()) continue;
       const inside = w.wait > 0, id = `way-${w.id}`;
       const el = this.carried(id, x, y, size, 0.85).opacity(inside ? 0 : 1).transition("opacity", { duration: 700, easing: "linear" }).child(this.puppet(id, w.kind, w.kind, w.left));
@@ -423,7 +441,7 @@ export default class AgeOfAgents extends View {
 
   person(p, now) {
     const w = p.want, at = this.at(w.home), z = this.cam.s;
-    const px = (w.role === "agent" ? CREATURES[w.kind] : PERSON) * UNIT * z;
+    const px = (w.role === "agent" ? this.beast(w.kind) : this.tall()) * z;
     const here = this.snap ? this.town.position(p, now) : p.to;
     const X = (at.x + (here.x - 0.5) * w.d) * z, Y = (at.y + (here.y - 0.5) * w.d) * z;
     const look = this.town.look(p);
@@ -444,9 +462,9 @@ export default class AgeOfAgents extends View {
       run(w.role === "agent" ? "agent.focus" : "pane.focus", { terminal: w.key });
     });
     const close = this.street();
-    const line = p.say ?? (close && w.role === "agent" ? this.lines[w.key] : null);
-    if (w.role === "agent" && w.status === "blocked" && !close) el.child(div().absolute().top(-6).left(px / 2 - 7).size(14).rounded(7).bg(LIGHT.blocked).flex().items_center().justify_center().text_size(10).font_bold().text_color("#fff").child("!"));
-    if (close && (w.role === "agent" || p.say)) {
+    const line = p.say ?? (close && this.set.lastLine && w.role === "agent" ? this.lines[w.key] : null);
+    if (this.set.badge && w.role === "agent" && w.status === "blocked" && !(close && this.set.tags)) el.child(div().absolute().top(-6).left(px / 2 - 7).size(14).rounded(7).bg(LIGHT.blocked).flex().items_center().justify_center().text_size(10).font_bold().text_color("#fff").child("!"));
+    if (close && ((w.role === "agent" && this.set.tags) || p.say)) {
       const wide = p.say ? 130 : 210;
       el.child(v_flex().absolute().left(px / 2 - wide / 2).bottom(px * 0.96 + this.lift(X, Y - px * 0.78, wide, w.role === "agent" ? 66 : 28)).w(wide).items_center()
         .child(v_flex().max_w(wide).px(8).py(4).gap(1).rounded(5).bg(INK).border(1).border_color(w.role === "agent" ? LIGHT[w.status] : EDGE)
@@ -474,7 +492,16 @@ export default class AgeOfAgents extends View {
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => { cx.stop_propagation(); act(cx); }).child(text);
   }
 
+  // The panel opens beside the map, so the map can be watched while it changes.
+  openSettings() {
+    const k = settings().zoom ?? 1, wide = this.full ? this.size.width * k : 0;
+    openOverlay({ mod: "age-of-agents", kind: "popup", frame: "none", ...PANEL, props: { show: "settings" }, at: wide ? { x: wide - PANEL.width * k, y: 60 } : { x: (this.size.width + 10) * k, y: 70 } });
+  }
+
   render(cx) {
+    if (this.sub) return this.sub.render(cx);
+    this.set = resolve(this.config, layoutOptions(), shared("aoa.settings"));
+    if (!checking() && this.askedGit && this.askedGit !== gitWish(this.set) && !this.busy) cx.timer.after(0, (cx) => this.refresh(cx));
     this.began = Date.now();
     this.short = false;
     if (this.thrift && this.began > this.thriftUntil) { this.thrift--; this.thriftUntil = this.began + 45000; }
@@ -515,7 +542,7 @@ export default class AgeOfAgents extends View {
       const bank = this.prop(`cloud-${c.id}`, c.x - c.w / 2, c.y - c.h / 2, c.w, c.h, this.lit(`cloud-${c.art}`));
       world.child(bank);
     }
-    if (!this.gliding) for (const s of byDepth) world.child(this.label(s, s.active));
+    if (!this.gliding) for (const s of byDepth) if (this.set.labels === "always" || this.hover === s.id) world.child(this.label(s, s.active));
     const sea = Math.max(W, H);
     for (const [id, leg] of this.trail ?? []) if (leg.seen < this.wild.beat - 2) this.trail.delete(id);
 
@@ -549,6 +576,7 @@ export default class AgeOfAgents extends View {
         .child(div().size(64).child(image(this.lit("signpost")).id(`post-${this.time}`).size_full()))
         .child(div().px(7).py(2).rounded(3).bg(INK).border(1).border_color(EDGE).text_size(11).text_color(PARCHMENT).child(`+${rest} more`))))
       .child(v_flex().absolute().right(10).bottom(10).gap(5)
+        .child(this.button("map-settings", "⚙", "Settings", () => this.openSettings()))
         .child(this.button("map-light", this.time === "night" ? "☀" : "☾", this.time === "night" ? "Make it day" : "Make it night", (cx) => this.flipTime(cx)))
         .child(this.button("map-in", "+", "Closer", (cx) => { this.cam.s *= 1.6; this.glide(cx); }))
         .child(this.button("map-out", "−", "Further", (cx) => { this.cam.s /= 1.6; this.glide(cx); }))
