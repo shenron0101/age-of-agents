@@ -1,1 +1,35 @@
-{ "place": "none", "title": "Age of Agents", "overlay": { "width": 1200, "height": 800 } }
+{
+  "place": "none",
+  "title": "Age of Agents",
+  "overlay": {
+    "width": 1200,
+    "height": 800
+  },
+  "palette": [
+    {
+      "title": "Age of Agents: cinematic tour",
+      "command": "age-of-agents.tour",
+      "words": "map camera"
+    },
+    {
+      "title": "Age of Agents: let the creature here celebrate",
+      "command": "age-of-agents.feat",
+      "words": "dragon fly roar"
+    },
+    {
+      "title": "Age of Agents: fireworks",
+      "command": "age-of-agents.fireworks",
+      "words": "map"
+    },
+    {
+      "title": "Age of Agents: autumn or winter",
+      "command": "age-of-agents.season",
+      "words": "snow map"
+    },
+    {
+      "title": "Age of Agents: settings",
+      "command": "age-of-agents.settings",
+      "words": "map"
+    }
+  ]
+}

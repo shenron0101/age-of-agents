@@ -27,16 +27,17 @@ export const PEOPLE = {
 export const CROWD = ["water", "traveller", "smith", "boy", "girl", "lady", "guard", "monk", "dog", "beam", "guard", "lady", "traveller"];
 export const EARLY = new Set(["boy", "girl", "beam"]);
 export const HOMES = [5, 7, 8, 10, 13]; // residents by stage
-export const NEWER = new Set(["cook", "haggle", "monk", "lady", "flame", "flag", "hen", "dog", "smoke", "teller", "youth", "friends", "beam", "boy", "girl"]); // pictures in art/v2
+export const NEWER = new Set(["cook", "haggle", "monk", "lady", "flame", "flag", "hen", "dog", "smoke", "teller", "youth", "friends", "beam", "boy", "girl", "ship", "shipf", "beacon", "crane"]); // pictures in art/v2
 // Sizes in world units: the original art's giants, and the detailed set's folk who fit through doors.
 export const SIZE = { v1: { person: UNIT * PERSON, beast: (kind) => UNIT * CREATURES[kind] }, v2: { person: 23, beast: (kind) => UNIT * CREATURES[kind] * 0.5 } };
 export const SINGS = new Set(["sing", "bard", "dance", "couple", "jig", "drunk"]);
 
-export const PERIOD = { walk: 900, work: 1500, call: 1700, sleep: 4200, farm: 2200, hammer: 1300, chop: 1500, trade: 3200, drunk: 1700, sing: 2100, dance: 1300, bard: 1200, couple: 1400, jig: 1000, sit: 3400, maid: 900, crow: 560, cart: 700, pilgrim: 900, watchman: 900, monk: 1100, lady: 1100, dog: 800, cook: 2600, haggle: 3800, flame: 620, go: 1150, run: 620, talk: 1500, beam: 1100, teller: 5200, youth: 6400, friends: 6000, flag: 1500, hen: 2800 };
+export const PERIOD = { walk: 900, work: 1500, call: 1700, sleep: 4200, farm: 2200, hammer: 1300, chop: 1500, trade: 3200, drunk: 1700, sing: 2100, dance: 1300, bard: 1200, couple: 1400, jig: 1000, sit: 3400, maid: 900, crow: 560, cart: 700, pilgrim: 900, watchman: 900, monk: 1100, lady: 1100, dog: 800, cook: 2600, haggle: 3800, flame: 620, go: 1150, run: 620, talk: 1500, beam: 1100, teller: 5200, youth: 6400, friends: 6000, flag: 1500, hen: 2800, fly: 1050, fire: 900, roar: 2200, run2: 520, dash: 380, ship: 2600, beacon: 640, crane: 7000 };
 // Frames an action really uses (played there and back). Default: all four.
 export const FRAMES = {
   "dragon-walk": [0, 1, 2], "dragon-sleep": [0, 1, 2], "bear-sleep": [0, 1, 2], "tiger-sleep": [0, 1, 2], "fox-sleep": [0, 1, 2],
   traveller: [1, 2, 3], smith: [0, 1, 2], guard: [0, 1, 3], hammer: [0, 1, 2], chop: [0, 2], sing: [0, 1, 3], couple: [1, 3], pilgrim: [2, 3], crow: [0, 1, 2], monk: [0, 1, 2], lady: [1, 3], dog: [0, 1, 2],
+  beacon: [1, 2, 3], ...Object.fromEntries(["dragon-fly", "dragon-up", "dragon-fire", "dragon-roar", "bear-roar", "tiger-run", "tiger-roar", "fox-run"].map((k) => [k, [0, 1, 2, 3, 4, 5]])),
   haggle: [0, 2, 3], jig: [1, 3], teller: [0, 1, 2], youth: [0, 3], friends: [1, 3],
   ...Object.fromEntries(["water", "traveller", "smith", "guard", "lady", "monk", "boy", "girl"].map((k) => [`${k}-go`, [0, 1, 2, 3, 4, 5]])),
 };

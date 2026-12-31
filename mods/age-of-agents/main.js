@@ -10,8 +10,9 @@ import { Hall, HALL, plainTerminals } from "./hall.js";
 import { flipbook, still } from "./sprite.js";
 import { Town } from "./actors.js";
 import { Wild, BEAT } from "./wild.js";
-import { ROADS, INN, lanterns } from "./roads.js";
-import { timeOf } from "./daytime.js";
+import { ROADS, RIVERS, INN, lanterns, resample } from "./roads.js";
+import { timeOf, seasonOf, weatherOf } from "./daytime.js";
+import { Show, news, RING, BURST, PUFF, FLASH } from "./show.js";
 import { resolve, live } from "./settings.js";
 import { Panel, PANEL } from "./panel.js";
 import { fresh, choose, stored, readMarket } from "./jokes.js";
@@ -26,6 +27,10 @@ for (const t of Object.values(TOWNS)) t.newer = true;
 const LANTERNS = { 1: lanterns(1), 2: lanterns(2), 3: lanterns(3) };
 let fullSeen = 0; // when a full-window map last ticked: the panel's rests meanwhile
 const DUSK = 900; // the light changes behind a veil: this long down, then up
+const ALONE = 120000; // a map left alone this long may start its tour
+const SHOT = 6; // beats the camera stays with one settlement
+const WINTRY = /^(terrain|tavern)-/; // pictures painted for winter too, besides the settlements
+const GLINTS = Object.fromEntries([1, 2, 3].map((t) => [t, resample(RIVERS[t], 62)]));
 const gitWish = (set) => JSON.stringify([set.base, set.mine, set.noMerges]);
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
@@ -38,6 +43,8 @@ export default class AgeOfAgents extends View {
     this.git = live.git; // space id -> readGit() or null
     this.town = new Town();
     this.wild = new Wild();
+    this.show = new Show();
+    this.touched = Date.now();
     this.beatAt = 0;
     this.thrift = 0; // 0: everything; 1: less foam; 2: no foam or revellers; 3: no lanterns either
     this.epoch = 0; // bumped when the scale changes: walkers start afresh from where they are
@@ -56,7 +63,7 @@ export default class AgeOfAgents extends View {
     cx.timer.every(20000, (cx) => { if (this.awake()) this.refresh(cx); });
     cx.timer.every(500, (cx) => {
       if (this.full) fullSeen = Date.now();
-      if (this.awake()) { this.stir(cx); if (this.mouse && this.street()) this.pointAt(this.mouse, cx); } // they walk away under it
+      if (this.awake()) { this.watch(); this.stir(cx); if (this.mouse && this.street()) this.pointAt(this.mouse, cx); } // they walk away under it
     });
     cx.timer.every(3000, (cx) => { if (this.awake() && this.set.lastLine && this.street()) this.listen(cx); });
     cx.timer.every(BEAT, (cx) => this.step(cx));
@@ -80,15 +87,111 @@ export default class AgeOfAgents extends View {
     if (c === "hall" && s) this.openHall(s.id);
     if (c === "joke") this.tell(this.cam, cx);
     if (c === "visit" && s) this.visit(s, cx);
+    if (c === "season") setShared("aoa.settings", { ...shared("aoa.settings"), season: this.season === "winter" ? "autumn" : "winter" });
+    if (c === "tour") { if (this.tour) this.endTour(cx); else this.startTour(cx); }
+    if (!s || !this.stages[s.id]) return;
+    const at = this.at(s.id), d = this.art(s.id).d;
+    if (c === "feat") { const p = [...this.town.people.values()].filter((q) => q.want.role === "agent").sort((a, b) => (b.home === s.id) - (a.home === s.id))[0]; if (p) this.celebrate(p.key); }
+    if (c === "fireworks") this.show.fireworks(at.x, at.y, d, 5, Date.now());
+    if (c === "ship") this.sail(s.id);
+    if (c === "grow") this.raise(s, STAGES[Math.max(0, STAGES.indexOf(this.stages[s.id].name) - 1)], cx);
+    this.stir(cx);
+  }
+
+  // ---- the big moments ----
+
+  watch() {
+    const now = Date.now(), done = this.show.finished(agents().map((a) => ({ key: a.address, status: a.status })), now);
+    if (this.set.feats && this.set.motion !== "still") for (const a of done) this.celebrate(a.key);
+  }
+
+  celebrate(key) {
+    const p = this.town.people.get(key);
+    if (!p || !this.stages[p.home] || this.set.art !== "v2") return;
+    const now = Date.now(), at = this.at(p.home), d = p.want.d, q = this.town.position(p, now), slot = this.slots[p.home], z = this.cam.s;
+    const tile = this.land.tiles[Math.floor(slot / 5)];
+    this.show.perform({ key, kind: p.want.kind, home: p.home, at: { x: at.x + (q.x - 0.5) * d, y: at.y + (q.y - 0.5) * d }, size: p.want.size * 1.3, wide: Math.max(p.want.size * 1.3, this.least("dragon") / z) * 1.65, town: { ...at, d },
+      view: { x: this.cam.x, y: this.cam.y, w: this.size.width / z, h: this.size.height / z }, road: { tile, terrain: tile.terrain, clearing: slot % 5 } }, now);
+  }
+
+  // Pixels nobody on a show is drawn smaller than: to be seen from afar.
+  least(kind) { return kind === "ship" ? 34 : clamp(this.size.width * (kind === "dragon" ? 0.3 : 0.24), 60, kind === "dragon" ? 190 : 115); }
+
+  sail(id) {
+    const slot = this.slots[id], tile = this.land.tiles[Math.floor(slot / 5)], at = this.at(id);
+    this.show.ship({ home: id, tile, terrain: tile.terrain, near: [at.x - tile.x, at.y - tile.y] }, Date.now());
+  }
+
+  // A settlement reaches its next stage: dust, the old picture gives way, and a fanfare.
+  raise(s, was, cx) {
+    const old = this.set.art === "v1" ? SETTLEMENTS[was] : TOWNS[was];
+    const go = (cx) => {
+      if (!this.stages[s.id]) return;
+      const at = this.at(s.id), art = this.art(s.id), now = Date.now(), mine = (this.rise = { id: s.id, old, name: s.name, stage: this.stages[s.id].name });
+      this.show.dust(at.x, at.y + art.d * 0.05, art.d, now);
+      this.show.fireworks(at.x, at.y, art.d, 7, now + 1500);
+      cx.timer.after(500, (cx) => { mine.open = true; cx.notify(); });
+      cx.timer.after(7000, (cx) => { if (this.rise === mine) { this.rise = null; cx.notify(); } });
+      this.stir(cx); cx.notify();
+    };
+    if (this.mouse || this.tour) return go(cx); // don't pull the map from under a hand
+    this.visit(s, cx);
+    cx.timer.after(GLIDE + 200, go);
+  }
+
+  // What happened in a repository since the last look.
+  tidings(s, was, stage, cx) {
+    if (!this.set.events || this.set.motion === "still" || !this.land || !this.stages?.[s.id] || !this.awake()) return;
+    const { commits, pushed } = news(was, this.git[s.id]), now = this.stage(s).name;
+    if (!commits && !pushed) return;
+    const at = this.at(s.id), d = this.art(s.id).d;
+    if (commits && STAGES.indexOf(now) > STAGES.indexOf(stage)) { this.stages[s.id] = this.stage(s); this.raise(s, stage, cx); }
+    else if (commits) this.show.fireworks(at.x, at.y, d, Math.min(9, 2 + commits), Date.now());
+    if (pushed) this.sail(s.id);
+    this.stir(cx);
+  }
+
+  // ---- the camera on its own ----
+
+  touch(cx) {
+    this.touched = Date.now();
+    if (this.tour && this.touched - this.tour.born > 1500) this.endTour(cx);
+  }
+  startTour(cx) {
+    if (this.tour || !this.land || !spaces().some((s) => this.slots[s.id] !== undefined)) return;
+    this.tour = { born: Date.now(), back: { ...this.cam }, shot: -1, beat: SHOT };
+    this.tourStep(cx);
+  }
+  endTour(cx) {
+    this.cam = this.tour.back; this.tour = null; this.touched = Date.now();
+    this.veil = false; this.rescaled(cx);
+  }
+  // A slow pass over each settlement, those with agents first; dark in between.
+  tourStep(cx) {
+    const t = this.tour, list = spaces().filter((s) => this.stages[s.id]).sort((a, b) => agents().some((x) => x.space === b.id) - agents().some((x) => x.space === a.id));
+    if (!list.length) return this.endTour(cx);
+    const frame = (k) => {
+      const s = list[t.shot % list.length], at = this.at(s.id), d = this.art(s.id).d, h = hash(`${s.id}${t.shot}`), way = (h % 628) / 100, far = d * 0.15 * (1 - (2 * k) / SHOT);
+      this.cam = { x: at.x + Math.cos(way) * far, y: at.y + d * 0.03 + Math.sin(way) * far * 0.6, s: this.closeUp() * (1.05 + (h % 5) * 0.09) };
+      this.bound(); t.name = s.name;
+    };
+    if (++t.beat <= SHOT) { t.rolling = true; frame(t.beat); cx.notify(); return; }
+    t.shot++; t.beat = 0; t.rolling = false; this.veil = true; cx.notify();
+    cx.timer.after(DUSK, (cx) => {
+      if (this.tour !== t) return;
+      frame(0); this.veil = false; this.rescaled(cx);
+      cx.timer.after(120, (cx) => { if (this.tour === t && t.beat === 0) { t.beat = 1; t.rolling = true; frame(1); cx.notify(); } });
+    });
   }
 
   // Moves the townsfolk on, and wakes again just when the next leg ends.
   stir(cx) {
     if (this.town.tick(Date.now())) cx.notify();
-    const wait = this.town.next - Date.now();
+    if (this.show.tick(Date.now())) cx.notify();
+    const wait = Math.min(this.town.next, this.show.next) - Date.now();
     if (wait >= 480 || this.stirring) return;
     this.stirring = true;
-    cx.timer.after(Math.max(60, wait), (cx) => { this.stirring = false; if (this.awake()) this.stir(cx); });
+    cx.timer.after(Math.max(30, wait), (cx) => { this.stirring = false; if (this.awake()) this.stir(cx); });
   }
 
   // How a space's settlement looks: its picture and, when detailed, its plan.
@@ -112,7 +215,8 @@ export default class AgeOfAgents extends View {
       for (const s of spaces()) {
         const cwd = this.folder(s);
         if (!cwd) { this.git[s.id] = null; continue; }
-        try { this.git[s.id] = await readGit(exec, cwd, s.machine, want.base || null, want); }
+        const was = this.git[s.id], stage = this.stage(s).name;
+        try { this.git[s.id] = await readGit(exec, cwd, s.machine, want.base || null, want); if (this.askedGit === asked) this.tidings(s, was, stage, cx); }
         catch { /* the machine is away: keep what was known */ }
       }
     } finally { this.busy = false; }
@@ -150,6 +254,10 @@ export default class AgeOfAgents extends View {
 
   wantedTime(pressed = shared("aoa.time")) { return timeOf(this.set.time, pressed, new Date(), [this.set.dayFrom, this.set.dayTo]); }
 
+  wantedSeason() { return this.set.art === "v2" ? seasonOf(this.set.season, new Date()) : "autumn"; }
+  weather() { return this.set.motion === "full" ? weatherOf(this.set.weather, this.season, new Date()) : "fair"; }
+  land_() { return `${this.season === "winter" && this.set.art === "v2" ? "winter-" : ""}${this.time}`; } // the folder of land and settlements
+
   // The button turns the light over; back where the clock is, the clock rules again.
   flipTime(cx) {
     const time = this.time === "day" ? "night" : "day";
@@ -160,17 +268,21 @@ export default class AgeOfAgents extends View {
   turn(cx) {
     this.veil = true;
     cx.timer.after(0, (cx) => cx.notify());
-    cx.timer.after(DUSK, (cx) => { this.time = this.wantedTime(); this.veil = false; cx.notify(); });
+    cx.timer.after(DUSK, (cx) => { this.time = this.wantedTime(); this.season = this.wantedSeason(); this.veil = false; cx.notify(); });
   }
 
   step(cx) {
     const on = this.set;
-    if (!this.awake() || !this.land || this.gliding || on.motion === "still" || (!(on.rivers && on.motion === "full") && !on.travellers && !on.birds && !on.smoke)) return;
+    if (!this.awake() || !this.land || this.gliding) return;
+    if (this.tour) this.tourStep(cx);
+    else if ((on.tour === "always" || (on.tour === "full" && this.full)) && on.motion === "full" && Date.now() - this.touched > ALONE) this.startTour(cx);
+    if ( on.motion === "still" || (!(on.rivers && on.motion === "full") && !on.travellers && !on.birds && !on.smoke && this.weather() === "fair" && !this.tour)) return;
     const towns = {};
     for (const slot of Object.values(this.slots)) (towns[Math.floor(slot / 5)] ??= new Set()).add(slot % 5);
     this.towns = towns;
     this.wild.step({ land: this.land, towns, night: this.time === "night", travellers: on.travellers, birds: on.birds, every: on.birdEvery, flock: on.flock });
     this.beatAt = Date.now();
+    if (this.weather() === "rain" && Math.random() < 0.07) { this.show.spark("flash", 0, 0, 0, 0, Date.now()); this.stir(cx); }
     cx.notify();
   }
 
@@ -316,7 +428,8 @@ export default class AgeOfAgents extends View {
   // A picture in this light; `px`: how large it will be drawn. The detailed set
   // has small pictures in two more sizes, which look cleaner than one shrunk a lot.
   lit(name, px) {
-    const newer = NEWER.has(name.split("-")[0]) || (this.set.art === "v2" && !name.startsWith("foam"));
+    if (WINTRY.test(name) && this.set.art === "v2") return `${ART}v2/${this.land_()}/${name}.webp`;
+    const newer = NEWER.has(name.split("-")[0]) || /^\w+-(fly|up|fire|roar|run)-/.test(name) || (this.set.art === "v2" && !name.startsWith("foam"));
     return `${ART}${newer ? "v2/" : ""}${this.time}/${newer ? this.step2(px) : ""}${name}.webp`;
   }
   step2(px) { const real = (px ?? 999) * (settings().zoom ?? 1); return real <= 60 ? "t/" : real <= 125 ? "s/" : ""; }
@@ -436,6 +549,10 @@ export default class AgeOfAgents extends View {
       world.child(this.carried(`foam-${f.id}`, f.x, f.y, f.size).opacity(f.end ? 0 : 0.85).transition("opacity", { duration: BEAT, easing: "linear" })
         .child(image(this.lit(`foam-${f.look}-${f.angle}`)).id(`foam-${f.id}-${f.angle}${this.time}`).size_full()));
     }
+    if (on.rivers && on.motion === "full" && this.thrift === 0 && z > 0.5 && this.set.art === "v2") for (const t of tiles) GLINTS[t.terrain].forEach(([gx, y], i) => {
+      const h = hash(`g${t.index}${i}`), x = t.x + (t.flip ? TILE.w - gx : gx) + (h % 30) - 15, size = clamp(11 * z, 6, 15);
+      if (seen(x, t.y + y, 20)) world.child(div().id(`glint-${t.index}-${i}`).absolute().left(x * z - size / 2).top((t.y + y + ((h >>> 6) % 18) - 9) * z - size / 2).size(size).loop("opacity", { from: -1.6 - (h % 3), to: night ? 0.7 : 0.95, period: 2100 + (h % 11) * 330 }).child(image(`${ART}v2/sky/glint.webp`).id(`glint-img-${t.index}-${i}`).size_full()));
+    });
     const posts = [];
     if (on.lanterns && this.thrift < 3) for (const t of tiles) LANTERNS[t.terrain].forEach(([lx, y], i) => { const at = { id: `${t.index}-${i}`, x: t.x + (t.flip ? TILE.w - lx : lx), y: t.y + y }; if (seen(at.x, at.y, 60)) posts.push(at); });
     if (night) for (const p of posts) {
@@ -498,9 +615,10 @@ export default class AgeOfAgents extends View {
     const box = (el, path) => el.child(image(ART + path).id(`img-${s.id}-${path}`).size_full());
     return div().id(`town-${s.id}`).absolute().left(at.x * z - d / 2).top(at.y * z - d / 2).w(d).h(d)
       .transition("left", move).transition("top", move).transition("width", move).transition("height", move)
-      .child(box(div().absolute().inset_0(), `${from}${this.time}/${art.img}${d > 420 ? "" : "-small"}.webp`))
-      .when(this.stages[s.id].info?.dirty, (el) => el.child(box(div().id(`works-${s.id}`).absolute().left(d * ((art.works?.[0] ?? 0.805) - 0.075)).top(d * ((art.works?.[1] ?? 0.51) - 0.15)).size(d * 0.15), this.lit("scaffold", d * 0.15).slice(ART.length))))
-      .child(box(div().id(`ring-${s.id}`).absolute().inset_0().opacity(this.street() ? 0 : hovered ? 1 : active ? 0.32 : 0).transition("opacity", 140), `${from}${art.img}-outline.webp`))
+      .child(box(div().absolute().inset_0(), `${from}${this.land_()}/${art.img}${d > 420 ? "" : "-small"}.webp`))
+      .when(this.rise?.id === s.id, (el) => { const o = this.rise.old, k = o.d / art.d; return el.child(box(div().id(`old-${s.id}`).absolute().left(d * (1 - k) / 2).top(d * (1 - k) / 2).size(d * k).opacity(this.rise.open ? 0 : 1).transition("opacity", 1900), `${o.newer ? "v2/" : ""}${this.land_()}/${o.img}.webp`)); })
+      .when(this.stages[s.id].info?.dirty && !(art.newer && d > 330 && this.set.motion === "full"), (el) => el.child(box(div().id(`works-${s.id}`).absolute().left(d * ((art.works?.[0] ?? 0.805) - 0.075)).top(d * ((art.works?.[1] ?? 0.51) - 0.15)).size(d * 0.15), this.lit("scaffold", d * 0.15).slice(ART.length))))
+      .child(box(div().id(`ring-${s.id}`).absolute().inset_0().opacity(this.street() ? 0 : hovered ? 1 : active && !this.tour ? 0.16 : 0).transition("opacity", 140), `${from}${art.img}-outline.webp`))
       .child(div().id(`hit-${s.id}`).absolute().left(d * 0.08).top(d * 0.16).w(d * 0.84).h(d * 0.7).cursor_pointer()
         .on_hover((on, cx) => { this.hover = on ? s.id : this.hover === s.id ? null : this.hover; cx.notify(); })
         .on_click((_e, cx) => {
@@ -535,6 +653,86 @@ export default class AgeOfAgents extends View {
       .on_hover((on, cx) => { this.hallHover = on ? s.id : null; cx.notify(); })
       .on_click((_e, cx) => { if (this.dragged) return; cx.stop_propagation(); this.openHall(s.id); })
       .child(div().px(5).py(1).rounded(4).bg("#0d0a07").border(1).border_color(lit ? "#ffcc5e" : EDGE).text_size(10).font_semibold().text_color(lit ? "#ffcc5e" : PARCHMENT).child(`›_ ${n}`));
+  }
+
+  // Work under way: a crane where the building goes on, clouds over what is not
+  // committed, and a beacon lit while an agent there needs you.
+  omens(world, s) {
+    const art = this.art(s.id), at = this.at(s.id), z = this.cam.s, d = art.d, on = this.set, dirty = this.stages[s.id].info?.dirty ?? 0, full = on.motion === "full";
+    if (!art.newer) return;
+    if (dirty && full && d * z > 330) {
+      const px = 54 * z, [x, y] = art.works;
+      world.child(div().id(`crane-${s.id}-${this.epoch}`).absolute().left((at.x + (x - 0.5) * d) * z - px / 2).top((at.y + (y - 0.5) * d) * z - px * 0.8).size(px).child(this.puppet(`crane-${s.id}`, "crane", "crane", true, false, undefined, px)));
+    }
+    if (on.beacons) {
+      const lit = s.status === "blocked", size = Math.max(52, (lit ? 58 : 26) / z), px = size * z, X = (at.x - d * 0.49) * z, Y = (at.y + d * 0.13) * z;
+      if (lit) {
+        const glow = div().id(`beacon-glow-${s.id}`).absolute().left(X - px * 1.5).top(Y - px * 2.3).size(px * 3).child(image(`${ART}glow.webp`).id(`beacon-img-${s.id}`).size_full());
+        world.child(full ? glow.loop("opacity", { from: 0.55, to: 1, period: 1300 }) : glow);
+      }
+      if (lit || d * z > 200) world.child(div().id(`beacon-${s.id}-${this.epoch}`).absolute().left(X - px / 2).top(Y - px * 0.94).size(px).child(this.puppet(`beacon-${s.id}`, "beacon", "beacon", true, !lit, lit ? 1 : 0, px)));
+    }
+  }
+  storm(world, s) {
+    const art = this.art(s.id), at = this.at(s.id), z = this.cam.s, d = art.d * z, dirty = this.stages[s.id].info?.dirty ?? 0;
+    if (!this.set.storms || !dirty || this.street() || this.set.art !== "v2" || d < 70) return;
+    const wide = d * clamp(0.36 + Math.log2(dirty) * 0.07, 0.36, 0.85), high = wide * 0.5, X = at.x * z - wide / 2, Y = at.y * z - d * 0.42 - high * 0.5, h = hash(s.id), heavy = dirty > 9 && this.set.motion === "full";
+    if (heavy) world.child(div().id(`shower-${s.id}`).absolute().left(X + wide * 0.2).top(Y + high * 0.62).w(wide * 0.6).h(d * 0.34).overflow_hidden().opacity(0.8)
+      .child(div().absolute().left(0).top(0).size(Math.max(wide * 0.6, d * 0.34)).child(flipbook(`shower-${s.id}-rain`, [0, 1, 2, 3].map((k) => `${ART}v2/sky/rain-${k}.webp`), 520))));
+    const cloud = div().id(`storm-${s.id}-${this.epoch}`).absolute().left(X).top(Y).w(wide).h(high).opacity(this.hover === s.id ? 0.35 : 0.88).child(image(`${ART}v2/night/cloud-${h % 4}.webp`).id(`storm-img-${s.id}`).size_full());
+    world.child(this.set.motion === "full" ? cloud.loop("left", { from: X - wide * 0.05, to: X + wide * 0.05, period: 9000 + (h % 5) * 1100 }) : cloud);
+  }
+
+  // Somebody out on a show, or a ship: one straight leg at a time.
+  performer(world, a, now) {
+    const z = this.cam.s, leg = a.legs[a.i], f = clamp((now - a.t0) / leg.dur, 0, 1), flies = /-(fly|up|fire)$/.test(leg.name);
+    const high = (h) => (a.kind === "dragon" ? 1.1 + 0.55 * Math.min(1, h / (a.size * 1.2)) : 1);
+    // Never too small to see from afar.
+    const size = (h) => Math.max(a.size * high(h), this.least(a.kind) * high(h) / z);
+    const want = this.snap ? { x: a.from.x + (leg.x - a.from.x) * f, y: a.from.y + (leg.y - a.from.y) * f, h: a.from.h + (leg.h - a.from.h) * f } : leg;
+    if (a.moveEpoch !== this.epoch || a.moveFor !== a.t0) { if (!this.snap) { a.moveEpoch = this.epoch; a.moveFor = a.t0; a.move = { duration: Math.max(1, a.t0 + leg.dur - now), easing: "linear" }; } }
+    const move = this.snap ? { duration: 0 } : a.move, wide = size(want.h), px = wide * z, id = `show-${a.id}-${this.epoch}`;
+    const slide = (el, x, y, w, h) => el.absolute().left(x).top(y).w(w).h(h).transition("left", move).transition("top", move).transition("width", move).transition("height", move);
+    if (flies && a.kind === "dragon") {
+      const side = leg.left ? "" : "r", what = leg.name === "dragon-up" ? "dragon-up" : "dragon-fly", w = px * 0.8, X = (want.x + want.h * 0.35) * z - w / 2, Y = want.y * z - w * 0.28;
+      world.child(slide(div().id(`${id}-shade`), X, Y, w, w * 0.56).opacity(0.42).child(flipbook(`${id}-shade-${what}${side}`, FRAMES[what].map((k) => `${ART}v2/shade/${what}-${side}${k}.webp`), PERIOD.fly)));
+    }
+    if (leg.fire) {
+      const g = px * 1.5, el = div().id(`${id}-blaze`).absolute().left(want.x * z + (leg.left ? -0.36 : 0.36) * px - g / 2).top((want.y - want.h) * z - g * 0.42).size(g).child(image(`${ART}glow.webp`).id(`${id}-blaze-img`).size_full());
+      world.child(el.loop("opacity", { from: 0.6, to: 1, period: 260 }));
+    }
+    const el = slide(div().id(id), want.x * z - px / 2, (want.y - want.h) * z - px * (flies ? 0.66 : a.kind === "ship" ? 0.8 : 0.88), px, px)
+      .child(this.puppet(id, leg.name, leg.act, leg.left ?? true, false, undefined, px));
+    if (a.kind === "ship") el.opacity(leg.hidden ? 0 : 1).transition("opacity", { duration: 650, easing: "linear" });
+    else el.cursor_pointer().on_click((_e, cx) => { if (this.dragged) return; cx.stop_propagation(); run("space.select", { id: a.home }); run("agent.focus", { terminal: a.key }); });
+    world.child(el);
+  }
+
+  // Bursts, rings and dust: drawn small once, then native motion opens them.
+  spark(world, s, now) {
+    if (now < s.at) return;
+    s.seen ??= now;
+    const z = this.cam.s, open = !!s.open, kind = s.kind, k = open ? 1 : kind === "burst" ? 0.08 : 0.2, flat = kind === "ring" ? 0.55 : 1;
+    const w = Math.max(s.size, (kind === "burst" ? 70 : kind === "ring" ? 120 : 0) / z) * z * k, h = w * flat, up = open ? s.up * z : 0;
+    const last = { ring: RING, burst: BURST, puff: PUFF }[kind], grow = { duration: last * (kind === "burst" ? 0.5 : 0.9), easing: "ease-out" };
+    const pic = kind === "ring" ? `${ART}v2/sky/ring.webp` : kind === "burst" ? `${ART}v2/sky/burst-${s.look}.webp` : this.lit(`smoke-${s.look}`, 999);
+    world.child(div().id(`spark-${s.id}`).absolute().left(s.x * z - w / 2).top(s.y * z - h / 2 - up).w(w).h(h).opacity(open ? 0 : 1)
+      .transition("left", grow).transition("top", grow).transition("width", grow).transition("height", grow).transition("opacity", { duration: last * 0.5, delay: last * (kind === "burst" ? 0.42 : 0.3), easing: "ease-in" })
+      .child(image(pic).id(`spark-${s.id}-img`).size_full()));
+  }
+
+  // Snow falls a tile's height per beat, so the native motion never has to jump.
+  sky(W, H) {
+    const kind = this.weather(), out = [], n = this.wild.beat, big = Math.max(1, Math.max(W, H * 0.6) / 640);
+    if (kind === "snow" && this.thrift < 3) for (const [look, side] of [[1, 210], [0, 330]]) {
+      if (look === 1 && this.thrift) continue;
+      const s = Math.round(side * big), cols = Math.ceil(W / s), rows = Math.ceil(H / s) + 1, move = { duration: BEAT, easing: "linear" };
+      for (let m = n - rows; m <= n; m++) for (let c = 0; c < cols; c++) out.push(div().id(`snow-${look}-${m}-${c}-${s}`).absolute().left(c * s).top((n - m - 1) * s).size(s + 1).transition("top", move).child(image(`${ART}v2/sky/snow-${look}.webp`).id(`flakes-${look}-${m}-${c}`).size_full()));
+    }
+    if (kind === "rain") { const s = Math.max(W, H); out.push(div().id("rain").absolute().left(0).top(0).size(s).opacity(0.75).child(flipbook("rain-fall", [0, 1, 2, 3].map((k) => `${ART}v2/sky/rain-${k}.webp`), 460))); }
+    if (kind === "mist" || kind === "rain") for (let i = 0; i < 2; i++) { const w = Math.max(W, 500) * 1.5; out.push(div().id(`mist-${i}`).absolute().top(H * (i ? 0.48 : 0.02)).w(w).h(w * 0.5).opacity(0.62).loop("left", { from: -w * (i ? 0.05 : 0.4), to: -w * (i ? 0.4 : 0.05) + W * 0.1, period: 64000 + i * 17000 }).child(image(`${ART}v2/sky/mist.webp`).id(`mist-img-${i}`).size_full())); }
+    for (const f of this.show.sparks) if (f.kind === "flash" && Date.now() >= f.at) { f.seen ??= Date.now(); out.push(div().id(`flash-${f.id}`).absolute().inset_0().bg("#dfe8ff").opacity(f.open ? 0 : 0.5).transition("opacity", { duration: FLASH - 60, easing: "ease-out" })); }
+    return out;
   }
 
   // Moving parts painted over a detailed settlement: flames, flags, hens,
@@ -591,7 +789,7 @@ export default class AgeOfAgents extends View {
   bloom(world, s) {
     const art = this.art(s.id), at = this.at(s.id), z = this.cam.s, d = art.d * z, id = `bloom-${s.id}-${art.img}-${this.time}`;
     if (!art.newer || !this.set.bloom || d < 90 || !this.spare()) return;
-    const el = div().id(`${id}-${this.set.motion}`).absolute().left(at.x * z - d / 2).top(at.y * z - d / 2).size(d).child(image(`${ART}v2/${this.time}/${art.img}-glow.webp`).id(`${id}-img`).size_full());
+    const el = div().id(`${id}-${this.set.motion}${this.season}`).absolute().left(at.x * z - d / 2).top(at.y * z - d / 2).size(d).child(image(`${ART}v2/${this.land_()}/${art.img}-glow.webp`).id(`${id}-img`).size_full());
     if (this.set.motion === "full") el.loop("opacity", { from: 0.66, to: 1, period: 1100 + (hash(s.id) % 7) * 130 }); else el.opacity(0.85);
     world.child(el);
   }
@@ -606,6 +804,7 @@ export default class AgeOfAgents extends View {
       if (art.newer) for (const n of this.town.behind(p, now)) over[n] = Math.max(over[n] ?? 0, y);
     }
     if (art.newer && this.set.folk > 0 && this.set.motion === "full" && this.thrift < 2 && d > 330) fixtures(art, night, !this.set.revelry).forEach((f, i) => {
+      if (f.name === "farm" && this.season === "winter") return; // nothing grows
       const [x, y] = f.at, size = (this.tall() * f.size) / art.d;
       items.push({ y, f, i });
       for (const n of Object.keys(art.pieces)) if (hides(art.pieces[n], x, y, size * 0.7, size * 0.8)) over[n] = Math.max(over[n] ?? 0, y);
@@ -623,7 +822,7 @@ export default class AgeOfAgents extends View {
       if (p) { if (p.want.role === "agent" || this.spare()) world.child(this.person(p, now)); continue; }
       const [l, t, r, b] = art.pieces[n].box;
       world.child(div().id(`cover-${s.id}-${n}`).absolute().left(at.x * z - d / 2 + l * d).top(at.y * z - d / 2 + t * d).w((r - l) * d).h((b - t) * d)
-        .child(image(`${ART}v2/${this.time}/piece-${art.img}-${n}.webp`).id(`cover-${s.id}-${art.img}-${n}-${this.time}`).size_full()));
+        .child(image(`${ART}v2/${this.land_()}/piece-${art.img}-${n}.webp`).id(`cover-${s.id}-${art.img}-${n}-${this.land_()}`).size_full()));
     }
   }
 
@@ -715,8 +914,8 @@ export default class AgeOfAgents extends View {
     const shown = invite(everyone.map((s) => s.id), before, everyone.filter((s) => s.active || s.status === "blocked" || s.status === "done").map((s) => s.id));
     const list = everyone.filter((s) => shown.includes(s.id)), rest = everyone.length - list.length;
     const slots = assign(before, shown);
-    if (!this.time) this.time = this.wantedTime();
-    else if (!this.veil && !checking() && this.time !== this.wantedTime()) this.turn(cx);
+    if (!this.time) { this.time = this.wantedTime(); this.season = this.wantedSeason(); }
+    else if (!this.veil && !checking() && (this.time !== this.wantedTime() || this.season !== this.wantedSeason())) this.turn(cx);
     if (!checking() && list.length && JSON.stringify(slots) !== JSON.stringify(shared("aoa.slots"))) cx.timer.after(0, () => setShared("aoa.slots", slots));
     this.slots = slots;
     this.stages = Object.fromEntries(list.map((s) => [s.id, this.stage(s)]));
@@ -725,7 +924,7 @@ export default class AgeOfAgents extends View {
     this.bound();
     this.gather(list, now);
     const z = this.cam.s, { width: W, height: H } = this.size;
-    const move = { duration: this.gliding ? GLIDE : 0, easing: "ease-in-out" };
+    const move = this.tour?.rolling && !this.snap ? { duration: BEAT, easing: "linear" } : { duration: this.gliding ? GLIDE : 0, easing: "ease-in-out" };
     const inView = (s) => { const p = this.at(s.id); return Math.abs(p.x - this.cam.x) * z < W / 2 + 180 * z && Math.abs(p.y - this.cam.y) * z < H / 2 + 180 * z; };
     this.bubbles = [];
     this.above = [];
@@ -739,14 +938,20 @@ export default class AgeOfAgents extends View {
     for (const t of tiles) world.child(this.prop(`tile-${t.index}`, t.x, t.y, TILE.w, TILE.h,
       this.lit(`terrain-${t.terrain}${t.flip ? "-flip" : ""}`)));
     if (!this.gliding) this.outdoors(world, tiles, seen);
+    const acts = this.gliding ? [] : this.show.acts;
+    for (const a of acts) if (a.kind === "ship") this.performer(world, a, now);
     for (const s of byDepth) world.child(this.settlement(s, s.active));
     if (!this.gliding) this.travellers(world, seen);
     if (!this.gliding) for (const s of byDepth) if (near.has(s.id)) {
       this.life(world, s);
-      this.crowd(world, s, [...this.town.people.values()].filter((p) => p.home === s.id), now);
+      this.omens(world, s);
+      this.crowd(world, s, [...this.town.people.values()].filter((p) => p.home === s.id && !this.show.busy(p.key)), now);
       this.bloom(world, s);
       for (const el of this.above.splice(0)) world.child(el);
     }
+    if (!this.gliding) for (const s of byDepth) if (near.has(s.id)) this.storm(world, s);
+    if (!this.gliding) for (const f of this.show.sparks) if (f.kind !== "flash") this.spark(world, f, now);
+    for (const a of acts) if (a.kind !== "ship") this.performer(world, a, now);
     for (const c of this.clouds(land)) {
       if (Math.abs(c.x - this.cam.x) * z > W / 2 + c.w * z || Math.abs(c.y - this.cam.y) * z > H / 2 + c.w * z) continue;
       const bank = this.prop(`cloud-${c.id}`, c.x - c.w / 2, c.y - c.h / 2, c.w, c.h, this.lit(`cloud-${c.art}`));
@@ -758,9 +963,9 @@ export default class AgeOfAgents extends View {
     for (const [id, leg] of this.trail ?? []) if (leg.seen < this.wild.beat - 2) this.trail.delete(id);
 
     return div().id("age-of-agents").relative().size_full().overflow_hidden().bg("#12150f")
-      .on_size_change((size, cx) => { this.size = { width: size.width / k, height: size.height / k }; this.cam = null; this.rescaled(cx); })
-      .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); this.grab = { x: e.position.x, y: e.position.y, cx: this.cam.x, cy: this.cam.y }; this.dragged = false; })
-      .on_mouse_move((e, cx) => this.pointAt({ x: e.local_position.x / k, y: e.local_position.y / k }, cx))
+      .on_size_change((size, cx) => { this.size = { width: size.width / k, height: size.height / k }; this.cam = null; this.tour = null; this.rescaled(cx); })
+      .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); this.touch(cx); this.grab = { x: e.position.x, y: e.position.y, cx: this.cam.x, cy: this.cam.y }; this.dragged = false; })
+      .on_mouse_move((e, cx) => { this.touch(cx); this.pointAt({ x: e.local_position.x / k, y: e.local_position.y / k }, cx); })
       .on_hover((on, cx) => { if (!on) this.pointAt(null, cx); })
       .on_window_mouse_move((e, cx) => {
         if (!this.grab) return;
@@ -773,28 +978,32 @@ export default class AgeOfAgents extends View {
       })
       .on_window_mouse_up("left", () => { this.grab = null; })
       .on_scroll_wheel((e, cx) => {
-        cx.stop_propagation();
+        cx.stop_propagation(); this.touch(cx);
         const p = e.local_position ?? { x: W * k / 2, y: H * k / 2 };
         this.zoomAt(Math.exp(clamp(e.delta.y, -120, 120) * 0.004), p.x / k, p.y / k); this.rescaled(cx);
       })
       .on_pinch((e, cx) => { const p = e.local_position ?? { x: W * k / 2, y: H * k / 2 }; this.zoomAt(1 + e.delta, p.x / k, p.y / k); this.rescaled(cx); })
       .child(div().absolute().left((W - sea) / 2).top((H - sea) / 2).size(sea).child(image(this.lit("cloud-sea")).id(`sea-${this.time}`).size_full()))
       .child(world)
+      .children(this.sky(W, H))
       .children(this.crows(W, H))
+      .when(this.tour && this.time === "day", (el) => { const g = Math.max(W, H) + 4; return el.child(div().absolute().left((W - g) / 2).top((H - g) / 2).size(g).opacity(0.55).child(image(`${ART}v2/sky/golden.webp`).id("golden").size_full())); })
       .child(div().id("veil").absolute().inset_0().bg("#05070d").opacity(this.veil ? 1 : 0).transition("opacity", DUSK - 60))
+      .when(this.rise?.open, (el) => el.child(h_flex().absolute().left(0).top(22).w(W).justify_center().child(v_flex().id("herald").items_center().px(18).py(9).rounded(6).bg("#efe4c8").border(2).border_color("#7a5a26")
+        .child(div().text_size(15).font_bold().text_color("#2a2013").child(this.rise.name)).child(div().text_size(11.5).text_color("#5a4526").child(`is now a ${this.rise.stage === "town" ? "walled town" : this.rise.stage === "city" ? "castle city" : this.rise.stage}`)))))
       .when(this.joke && !this.gliding, (el) => el.child(this.bubble(W, H)))
       .when(rest > 0, (el) => el.child(v_flex().id("more").absolute().left(10).bottom(10).w(84).items_center().cursor_pointer().tooltip("Show every space in the list")
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .on_click((_e, cx) => { cx.stop_propagation(); if (this.full) this.expand(); run("layout.select", { stack: "sidebar-body", child: "agents" }); })
         .child(div().size(64).child(image(this.lit("signpost")).id(`post-${this.time}`).size_full()))
         .child(div().px(7).py(2).rounded(3).bg(INK).border(1).border_color(EDGE).text_size(11).text_color(PARCHMENT).child(`+${rest} more`))))
-      .child(v_flex().absolute().right(10).bottom(10).gap(5)
+      .when(!this.tour, (el) => el.child(v_flex().absolute().right(10).bottom(10).gap(5)
         .child(this.button("map-settings", "⚙", "Settings", () => this.openSettings()))
         .child(this.button("map-light", this.time === "night" ? "☀" : "☾", this.time === "night" ? "Make it day" : "Make it night", (cx) => this.flipTime(cx)))
         .child(this.button("map-in", "+", "Closer", (cx) => { this.cam.s *= 1.6; this.glide(cx); }))
         .child(this.button("map-out", "−", "Further", (cx) => { this.cam.s /= 1.6; this.glide(cx); }))
         .child(this.button("map-home", "⌂", "Home", (cx) => { this.goHome(); this.glide(cx); }))
         .child(this.button("map-far", "◎", "The whole realm", (cx) => { this.goFar(); this.glide(cx); }))
-        .child(this.button("map-full", this.full ? "×" : "⤢", this.full ? "Close" : "Fill the window", () => this.expand())));
+        .child(this.button("map-full", this.full ? "×" : "⤢", this.full ? "Close" : "Fill the window", () => this.expand()))));
   }
 }

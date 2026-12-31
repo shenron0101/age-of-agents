@@ -3,14 +3,21 @@
 A layout for the [Herdr](https://herdr.dev) desktop app: your spaces are settlements on a living, dark medieval map, and your
 coding agents are the creatures that live there.
 
-![Age of Agents](preview.png)
+![A dragon crossing the winter realm](preview.png)
+
+[Watch the realm move](docs/realm.mp4) (44 seconds) · [The whole window at night](docs/window.jpg)
 
 - **Settlements are spaces.** Click one to open it. Commits grow it: camp, hamlet, village, walled town, castle city.
-  Scaffolding means uncommitted changes. The map holds 10; a signpost leads to the rest.
+  A crane and gathering storm clouds mean uncommitted changes. The map holds 10; a signpost leads to the rest.
 - **Creatures are agents.** Claude is a red dragon, Pi a polar bear, Codex a blue tiger, anything else a fox. They work at an
   anvil, sleep when idle, and rear up when they need you or have finished.
 - **Townsfolk** live their own lives: they work, chat, tell stories, and by night drink, dance and sing.
-- **Day and night** follow your clock.
+- **Big moments.** An agent that finishes at least ten seconds of work celebrates: the dragon circles the realm and breathes
+  fire, the bear roars, the tiger leaps round the walls, the fox runs to the tavern with the news. A commit lights fireworks, a
+  push sends a ship downriver, a beacon burns while an agent needs you, and a settlement that grows is raised before your eyes.
+- **Day, night, seasons and weather.** The light follows your clock, snow lies from December to February, and rain, snowfall,
+  mist and lightning come and go.
+- **Cinematic tour.** In the full window, left alone for two minutes, the camera wanders from town to town.
 - **A full window around it:** search over spaces, worktrees and agents, tabs, and panels for files, changes and a Git graph.
 
 It is built on [Workspace](https://github.com/tahadx/workspace) by Taha Sadough. Everything around the map is a modified copy
@@ -29,7 +36,7 @@ python3 tools/install.py
 herdr-app do layout.switch --name Age-of-Agents
 ```
 
-The download is about 230 MB, the installed layout about 70 MB. The layout, its mods, its theme and its shortcuts come together. Your
+The download is about 310 MB, the installed layout about 90 MB. The layout, its mods, its theme and its shortcuts come together. Your
 other layouts, settings and shortcuts stay as they are; `keys.json` is backed up before this layout's section is added.
 It looks best with the JetBrains Mono font installed.
 
@@ -55,8 +62,11 @@ The layers button at the top of the sidebar switches between the map and a plain
 
 They apply only while this layout is shown, and live in `keys.json` under `layout:Age-of-Agents`.
 
-**⚙ on the map** has what counts as growth and how many commits each stage needs, rivers, birds, people, sizes, day hours and
-motion. Display > Motion > Calm or Still is lighter on the computer. `mods/age-of-agents/config.json` holds the defaults and
+See it now: `herdr-app do age-of-agents.NAME`, where NAME is `feat`, `fireworks`, `ship`, `grow`, `season`, `light`, `tour` or
+`expand`. Several are in the command palette too.
+
+**⚙ on the map** has what counts as growth and how many commits each stage needs, rivers, birds, people, sizes, seasons, weather,
+big moments, day hours and motion. Display > Motion > Calm or Still is lighter on the computer. `mods/age-of-agents/config.json` holds the defaults and
 which creature each agent is. How solid the background is, is in Herdr's Settings > Look.
 
 ## What it reads and runs

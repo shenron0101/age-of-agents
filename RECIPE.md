@@ -21,13 +21,16 @@ day. Around it is a full keyboard-driven window: tabs on top, terminals in the m
 ## How it behaves
 
 - **Growth:** camp, hamlet, village, walled town, castle city. On the default branch the whole history counts (0, 10, 50, 100, 200
-  commits), on another branch its own commits (0, 1, 4, 7, 10). Uncommitted changes put up scaffolding.
+  commits), on another branch its own commits (0, 1, 4, 7, 10). Uncommitted changes put up a crane and storm clouds.
 - **Agents:** Claude is a red dragon, Pi a polar bear, Codex a blue tiger, others a fox. Working: hammering at an anvil. Idle:
   asleep. Blocked: reared up with a red `!`. Done: reared up until you look.
 - **Clicks:** a settlement opens its space; close up, a creature opens its terminal. The number at the campfire or town hall is
   its plain terminals; click it for the list. Drag moves the map, scrolling zooms.
 - **Life:** people work, meet, chat, tell stories and play tag, and step around each other. By night they drink, dance and sing.
-  Rivers carry foam, birds cross, lamps glow.
+  Rivers carry foam, birds cross, lamps glow. Snow lies from December to February; rain, snowfall, mist and lightning pass.
+- **Big moments:** an agent that finishes at least ten seconds of work celebrates (dragon flight, bear roar, tiger leaps, fox
+  run); a commit lights fireworks, a push sends a ship, a blocked agent lights a beacon, a new stage is raised on screen. In the
+  full window, two idle minutes start a camera tour.
 - **Shortcuts** are in `keys.json`, for this layout only.
 
 ## Built from
@@ -37,7 +40,7 @@ day. Around it is a full keyboard-driven window: tabs on top, terminals in the m
   column `panel` with the stack `panel-body`: `aoa-ws-files`, `aoa-ws-changes`, `aoa-ws-graph`). Theme `themes/age-of-agents.json`.
 - `mods/age-of-agents`: the map. `main.js` draws; `world.js` places settlements; `roads.js` and `towns.js` hold the traced roads,
   rivers, paths and buildings; `growth.js` reads Git; `social.js` and `talk.js` run town life; `wild.js` the roads and rivers;
-  `daytime.js` the light; `settings.js` and `panel.js` the settings; `jokes.js` the optional jokes; `art/` the pictures.
+  `daytime.js` light, season and weather; `show.js` the big moments; `settings.js` and `panel.js` the settings; `jokes.js` the optional jokes; `art/` the pictures.
 - `mods/aoa-*`: the window, a modified copy of [Workspace](https://github.com/tahadx/workspace) (MIT), see `NOTICE.md`.
 - Runs `git`, `hc read` and `hc machine`, and `python3` for OpenCode session titles. Reads the network only with jokes switched on.
 - Art: AI-made paintings and sprite sheets in `art-src/`, cut, lit for day and night and graded by `tools/art.py`.
