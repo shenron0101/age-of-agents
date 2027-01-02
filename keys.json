@@ -21,6 +21,9 @@
     "ctrl-shift-3": "aoa-command-bar.graph",
     "ctrl-!": "aoa-command-bar.files",
     "ctrl-@": "aoa-command-bar.changes",
-    "ctrl-#": "aoa-command-bar.graph"
+    "ctrl-#": "aoa-command-bar.graph",
+    "ctrl-shift-4": "aoa-command-bar.system",
+    "ctrl-$": "aoa-command-bar.system",
+    "ctrl-shift-a": "aoa-sidebar-top.map"
   }
 }

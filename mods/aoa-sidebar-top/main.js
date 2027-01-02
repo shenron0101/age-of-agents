@@ -6,7 +6,7 @@
 
 import { View, div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { theme as herdrTheme, run, layout as herdrLayout, shared as herdrShared, setShared, settings as herdrSettings, window as herdrWindow, keys as herdrKeys } from "herdr";
+import { theme as herdrTheme, run, layout as herdrLayout, shared as herdrShared, setShared, settings as herdrSettings, window as herdrWindow, keys as herdrKeys, nextCommand } from "herdr";
 import { native, radius } from "./native.js";
 
 let _paintDepth = 0;
@@ -59,13 +59,31 @@ function sidebarView() {
 
 const onMap = () => (find(layout(), "sidebar-body")?.active ?? "world") === "world";
 
+// The button and its key: the map or the spaces list, whichever is not showing.
+function flipMap() {
+  run("layout.select", { stack: "sidebar-body", child: onMap() ? "agents" : "world" });
+}
+
+// The app's own spelling of a binding in this layout, or "" when it has none.
+function keyFor(action) {
+  const bound = herdrKeys().find((k) => k.action === action && k.section === "layout:Age-of-Agents")?.keys;
+  return bound ? bound.split("-").map((part) => ({ ctrl: "Ctrl", shift: "⇧", alt: "Alt" })[part] ?? part.toUpperCase()).join(" ") : "";
+}
+
 function toggleSidebarView() {
   run("aoa-command-bar.toggle_sidebar_view");
 }
 
 export default class SidebarTop extends View {
-  init() {
+  init(_props, cx) {
     this.width = 0;
+    cx.spawn(async (cx) => {
+      for (;;) {
+        const c = await nextCommand();
+        if (c === "map") flipMap();
+        cx.notify();
+      }
+    });
   }
 
   render() {
@@ -94,8 +112,7 @@ export default class SidebarTop extends View {
     const label = px >= 240 ? "Search anything" : "Search";
     const view = sidebarView();
     // The app's own spelling of the binding: words on Linux, glyphs on mac.
-    const bound = herdrKeys().find((k) => k.action === "aoa-command-bar.open_sheet" && k.section === "layout:Age-of-Agents")?.keys;
-    const shortcut = bound ? bound.split("-").map((part) => ({ ctrl: "Ctrl", shift: "⇧", alt: "Alt" })[part] ?? part.toUpperCase()).join(" ") : "";
+    const shortcut = keyFor("aoa-command-bar.open_sheet"), mapKey = keyFor("aoa-sidebar-top.map");
     const viewShortcut = window()?.platform === "macos" ? "⌥T" : "Alt T";
     return h_flex()
       .id("sidebar-top")
@@ -156,9 +173,9 @@ export default class SidebarTop extends View {
               .size(28).flex_none().flex().items_center().justify_center()
               .rounded(radius()).text_color(t.dim)
               .hover((s) => s.bg(t.hover).text_color(t.foreground))
-              .tooltip(onMap() ? "Show the agents list" : "Show the map")
+              .tooltip((onMap() ? "Show the spaces list" : "Show the map") + (mapKey ? ` · ${mapKey}` : ""))
               .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-              .on_click((_e, cx) => { cx.stop_propagation(); run("layout.select", { stack: "sidebar-body", child: onMap() ? "agents" : "world" }); })
+              .on_click((_e, cx) => { cx.stop_propagation(); flipMap(); })
               .child(svg(`mods/aoa-sidebar-top/${onMap() ? "spaces" : "map"}.svg`).size(15))
           )
           // The one control for the sidebar's two states, next to the search.

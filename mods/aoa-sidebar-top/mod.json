@@ -1,4 +1,11 @@
 {
   "place": "none",
-  "title": "Sidebar top"
+  "title": "Sidebar top",
+  "palette": [
+    {
+      "title": "Age of Agents: map or spaces list",
+      "command": "aoa-sidebar-top.map",
+      "words": "sidebar toggle switch view agents"
+    }
+  ]
 }

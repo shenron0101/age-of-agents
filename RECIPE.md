@@ -63,4 +63,4 @@ day. Around it is a full keyboard-driven window: tabs on top, terminals in the m
 - `node tools/test.mjs` and `node tools/test-jokes.mjs` pass.
 - A repository with 260 commits on `main` is a castle city, and an empty one a camp.
 - An agent that reports `blocked` shows a red `!` over its creature.
-- `Ctrl+Shift+3` opens the Git graph, `Ctrl+Shift+S` the search, and the layers button swaps map and list.
+- `Ctrl+Shift+3` opens the Git graph, `Ctrl+Shift+4` the System panel, `Ctrl+Shift+S` the search, and `Ctrl+Shift+A` or the layers button swaps map and list.

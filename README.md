@@ -51,12 +51,13 @@ Tested with herdr-app 0.1.21 on Ubuntu 24.04. Not tested on macOS or Windows.
 ## Using it
 
 Drag the map to move, scroll to zoom. Its buttons: settings, day/night, closer, further, home, whole realm, full window.
-The layers button at the top of the sidebar switches between the map and a plain list of spaces and agents.
+The layers button at the top of the sidebar switches between the map and a plain list of spaces and agents; so does `Ctrl+Shift+A`.
 
 | Shortcut | |
 | --- | --- |
 | `Ctrl+Shift+S` | search spaces, worktrees and agents |
-| `Ctrl+Shift+1` `2` `3` | files, changes, Git graph |
+| `Ctrl+Shift+A` | map or spaces list (while the sidebar shows) |
+| `Ctrl+Shift+1` `2` `3` `4` | files, changes, Git graph, System |
 | `Ctrl+Shift+N` / `Ctrl+Shift+D` | new space / new worktree |
 | `Ctrl+Shift+O` / `E` / `X` | split right / split down / close pane |
 | `Ctrl+Shift+B` | sidebar |
